@@ -9,10 +9,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -21,10 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -32,23 +37,31 @@ import com.nexus.adguard.monitor.NetworkViewModel
 import com.nexus.adguard.vpn.AdGuardVpnService
 import kotlinx.coroutines.delay
 
-private val Bg = Color(0xFF050D19)
-private val Panel = Color(0xFF101E31)
-private val Cyan = Color(0xFF58DFFF)
-private val Blue = Color(0xFF238BFF)
-private val Muted = Color(0xFF9AAFC8)
-private val Green = Color(0xFF57E6B1)
-private val Amber = Color(0xFFFFC46B)
+private val Night = Color(0xFF050B16)
+private val Navy = Color(0xFF0A1729)
+private val Glass = Color(0xFF10243B)
+private val Glass2 = Color(0xFF142C46)
+private val Neon = Color(0xFF55DDF7)
+private val Blue = Color(0xFF388BFF)
+private val Mint = Color(0xFF54E5B4)
+private val Gold = Color(0xFFFFC477)
+private val SoftText = Color(0xFF91A9C3)
+private val White = Color(0xFFF4FAFF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Cyan, background = Bg, surface = Panel)) { MainScreen() } }
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Neon, secondary = Blue, background = Night, surface = Glass,
+                onPrimary = Night, onBackground = White, onSurface = White
+            )) { NexusApp() }
+        }
     }
 }
 
 @Composable
-private fun MainScreen(vm: NetworkViewModel = viewModel()) {
+private fun NexusApp(vm: NetworkViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
@@ -57,143 +70,379 @@ private fun MainScreen(vm: NetworkViewModel = viewModel()) {
     var allowed by remember { mutableLongStateOf(0L) }
 
     fun refreshStats() {
-        val p = context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE)
-        active = p.getBoolean("running", false)
-        blocked = p.getLong("blocked", 0L)
-        allowed = p.getLong("allowed", 0L)
+        val prefs = context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE)
+        active = prefs.getBoolean("running", false)
+        blocked = prefs.getLong("blocked", 0L)
+        allowed = prefs.getLong("allowed", 0L)
     }
 
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == Activity.RESULT_OK) {
-            context.startForegroundService(Intent(context, AdGuardVpnService::class.java).setAction(AdGuardVpnService.ACTION_START))
+            context.startForegroundService(
+                Intent(context, AdGuardVpnService::class.java).setAction(AdGuardVpnService.ACTION_START)
+            )
         }
     }
 
-    LaunchedEffect(Unit) { vm.refresh(); refreshStats() }
-    LaunchedEffect(Unit) { while (true) { refreshStats(); delay(1000) } }
+    LaunchedEffect(Unit) {
+        vm.refresh()
+        refreshStats()
+        while (true) { delay(900); refreshStats() }
+    }
 
-    Scaffold(containerColor = Bg, bottomBar = {
-        NavigationBar(containerColor = Panel) {
-            listOf("HOME", "NETWORK", "FILTERS", "SETTINGS").forEachIndexed { i, name ->
-                NavigationBarItem(
-                    selected = tab == i, onClick = { tab = i },
-                    icon = { Icon(listOf(Icons.Default.Shield, Icons.Default.NetworkCheck, Icons.Default.FilterAlt, Icons.Default.Settings)[i], contentDescription = name) },
-                    label = { Text(name, fontSize = 9.sp) }
-                )
+    Scaffold(
+        containerColor = Night,
+        bottomBar = { NexusBottomBar(tab) { tab = it } }
+    ) { insets ->
+        Box(Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(Color(0xFF102B49), Navy, Night))
+        )) {
+            Box(
+                Modifier.align(Alignment.TopEnd).size(260.dp)
+                    .background(Brush.radialGradient(listOf(Color(0x223BCBFF), Color.Transparent)))
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(insets),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item { Header() }
+                when (tab) {
+                    0 -> {
+                        item {
+                            ProtectionHero(active, blocked, allowed) {
+                                if (active) {
+                                    context.startService(Intent(context, AdGuardVpnService::class.java)
+                                        .setAction(AdGuardVpnService.ACTION_STOP))
+                                } else {
+                                    val prepare = VpnService.prepare(context)
+                                    if (prepare == null) {
+                                        context.startForegroundService(Intent(context, AdGuardVpnService::class.java)
+                                            .setAction(AdGuardVpnService.ACTION_START))
+                                    } else vpnConsent.launch(prepare)
+                                }
+                            }
+                        }
+                        item {
+                            SectionHeading("LIVE OVERVIEW", "DNS activity counters")
+                            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                StatCard("BLOCKED", blocked.toString(), "Filtered domains", Icons.Default.Shield, Mint, Modifier.weight(1f))
+                                StatCard("ALLOWED", allowed.toString(), "Passed requests", Icons.Default.CheckCircle, Neon, Modifier.weight(1f))
+                            }
+                        }
+                        item {
+                            SectionHeading("YOUR CONNECTION", "Current network")
+                            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                SmallInfoCard("NETWORK", state.networkType, Icons.Default.Wifi, Modifier.weight(1f))
+                                SmallInfoCard("PROTECTION", if (active) "Running" else "Standby",
+                                    Icons.Default.Lock, Modifier.weight(1f), if (active) Mint else Gold)
+                            }
+                        }
+                        item { CoverageCard() }
+                    }
+                    1 -> {
+                        SectionHeading("NETWORK MONITOR", "Connection diagnostics")
+                        WideInfoCard("CONNECTED NETWORK", state.networkType, "Active Android network", Icons.Default.Wifi)
+                        Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                            StatCard("LINK DOWN", state.downlinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
+                                "Mbps estimate", Icons.Default.ArrowDownward, Neon, Modifier.weight(1f))
+                            StatCard("LINK UP", state.uplinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
+                                "Mbps estimate", Icons.Default.ArrowUpward, Blue, Modifier.weight(1f))
+                        }
+                        LatencyCard(state.latencyText, state.testing, state.error, { vm.runLatencyTest() }, { vm.refresh() })
+                    }
+                    2 -> {
+                        SectionHeading("SMART FILTERS", "What NEXUS currently checks")
+                        FilterRow("DNS domain filtering", "Active for parsed UDP DNS requests", true)
+                        FilterRow("IPv4 / IPv6 UDP parsing", "Supported by current packet parser", true)
+                        FilterRow("DNS-over-TCP", "Not implemented yet", false)
+                        FilterRow("Encrypted DNS bypass handling", "DoH / DoT are not filtered", false)
+                        FilterRow("Fragment reassembly", "Full reassembly is not implemented", false)
+                        WideInfoCard("FILTER COUNTERS", "$blocked blocked  •  $allowed allowed",
+                            "These count processed DNS requests, not every ad or network packet.", Icons.Default.Analytics)
+                    }
+                    else -> {
+                        SectionHeading("PREFERENCES", "NEXUS AD GUARD")
+                        WideInfoCard("APP VERSION", "0.9.0", "Android 10 and newer • Experimental build", Icons.Default.Info)
+                        WideInfoCard("PRIVACY", "Local VPN-based DNS filtering",
+                            "The app does not decrypt HTTPS traffic or inspect page contents.", Icons.Default.PrivacyTip)
+                        OutlinedButton(
+                            onClick = {
+                                context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE)
+                                    .edit().putLong("blocked", 0L).putLong("allowed", 0L).apply()
+                                blocked = 0L; allowed = 0L
+                            },
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, null)
+                            Spacer(Modifier.width(9.dp))
+                            Text("RESET STATISTICS", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        }
+                    }
+                }
+                item {
+                    Text("NEXUS AD GUARD  •  BUILT FOR PRIVACY", color = SoftText,
+                        fontSize = 9.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(top = 5.dp))
+                }
             }
         }
-    }) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(padding).background(Brush.verticalGradient(listOf(Color(0xFF0B2038), Bg))),
-            contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
+    }
+}
+
+@Composable
+private fun Header() {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF102943), Color(0x66132640))))
+            .border(1.dp, Color(0x334BD7F4), RoundedCornerShape(22.dp)).padding(13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Uses the logo resource already included in the repository.
+        androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.nexus_logo),
+            contentDescription = "NEXUS AD GUARD logo",
+            modifier = Modifier.size(66.dp).clip(RoundedCornerShape(15.dp))
+        )
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f)) {
+            Text("N E X U S", color = Neon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("AD GUARD", color = White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp)
+            Text("SMART • PRIVATE • SECURE", color = SoftText, fontSize = 9.sp, letterSpacing = 1.sp)
+        }
+        Icon(Icons.Default.VerifiedUser, null, tint = Neon, modifier = Modifier.size(25.dp))
+    }
+}
+
+@Composable
+private fun ProtectionHero(active: Boolean, blocked: Long, allowed: Long, onToggle: () -> Unit) {
+    val infinite = rememberInfiniteTransition(label = "heroGlow")
+    val glow by infinite.animateFloat(
+        initialValue = 0.35f, targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse), label = "glow"
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x5545C9F4), RoundedCornerShape(28.dp)),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(containerColor = Glass)
+    ) {
+        Box(Modifier.fillMaxWidth().background(
+            Brush.verticalGradient(listOf(Color(0xFF183B5B), Color(0xFF10243B)))
+        )) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("REAL-TIME PROTECTION", color = SoftText, fontSize = 10.sp,
+                    letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(13.dp))
+                Box(contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(142.dp)) {
+                        drawCircle(Color(0x224BD8F4), style = Stroke(width = 2.dp.toPx()))
+                        drawCircle(
+                            Brush.sweepGradient(listOf(Neon.copy(alpha = glow), Blue, Mint, Neon)),
+                            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                    Box(
+                        Modifier.size(112.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(listOf(Color(0xFF1D5275), Color(0xFF0A1B30)))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Shield, null, tint = if (active) Mint else Neon,
+                            modifier = Modifier.size(64.dp).alpha(if (active) glow else 0.95f))
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(if (active) "YOU ARE PROTECTED" else "PROTECTION IS OFF",
+                    color = White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                Text(if (active) "Local DNS filtering is running" else "Turn on DNS filtering to begin",
+                    color = if (active) Mint else Gold, fontSize = 12.sp)
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = onToggle,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    shape = RoundedCornerShape(17.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (active) Color(0xFF9B4057) else Blue,
+                        contentColor = White
+                    )
+                ) {
+                    Icon(if (active) Icons.Default.PowerSettingsNew else Icons.Default.Shield, null)
+                    Spacer(Modifier.width(9.dp))
+                    Text(if (active) "TURN PROTECTION OFF" else "ACTIVATE PROTECTION",
+                        fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                }
+                Spacer(Modifier.height(11.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.nexus_logo), "NEXUS AD GUARD logo", Modifier.size(78.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("NEXUS", color = Cyan, fontSize = 13.sp, letterSpacing = 4.sp, fontWeight = FontWeight.Bold)
-                        Text("AD GUARD", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Black)
-                        Text("LOCAL DNS • PRIVACY • NETWORK", color = Muted, fontSize = 9.sp)
-                    }
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (active) Mint else Gold))
+                    Spacer(Modifier.width(7.dp))
+                    Text(if (active) "VPN SERVICE CONNECTED" else "WAITING FOR YOUR PERMISSION",
+                        color = SoftText, fontSize = 9.sp, letterSpacing = 0.8.sp)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    MiniCount("BLOCKED", blocked, Mint)
+                    Box(Modifier.width(1.dp).height(30.dp).background(Color(0x334D7798)))
+                    MiniCount("ALLOWED", allowed, Neon)
                 }
             }
-            when (tab) {
-                0 -> {
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                val pulse = rememberInfiniteTransition(label = "pulse")
-                                val glow by pulse.animateFloat(0.72f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "glow")
-                                Icon(Icons.Default.Shield, null, tint = if (active) Green else Cyan, modifier = Modifier.size(58.dp).alpha(if (active) glow else 1f))
-                                Text(if (active) "PROTECTION ACTIVE" else "PROTECTION OFF", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                Text(if (active) "Local DNS filter is running" else "Enable local DNS filtering", color = if (active) Green else Amber, fontSize = 12.sp)
-                                Spacer(Modifier.height(12.dp))
-                                Button(
-                                    onClick = {
-                                        if (active) context.startService(Intent(context, AdGuardVpnService::class.java).setAction(AdGuardVpnService.ACTION_STOP))
-                                        else {
-                                            val prepare = VpnService.prepare(context)
-                                            if (prepare == null) context.startForegroundService(Intent(context, AdGuardVpnService::class.java).setAction(AdGuardVpnService.ACTION_START))
-                                            else consent.launch(prepare)
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = if (active) Color(0xFF9B354C) else Blue),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(if (active) "STOP PROTECTION" else "ENABLE PROTECTION") }
-                                Text("DNS filtering only. HTTPS content is not decrypted or inspected.", color = Muted, fontSize = 10.sp)
-                            }
-                        }
-                    }
-                    item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Metric("BLOCKED", blocked.toString(), Modifier.weight(1f))
-                        Metric("ALLOWED", allowed.toString(), Modifier.weight(1f))
-                    } }
-                    item { Metric("CONNECTION", state.networkType, Modifier.fillMaxWidth()) }
-                    item { Info("FILTER COVERAGE", "Starter blocklist • IPv4/IPv6 UDP DNS parsing • NXDOMAIN responses",
-                        "DNS-over-TCP, full fragment reassembly and encrypted DNS bypass protection are not yet implemented.") }
-                }
-                1 -> {
-                    item { Metric("CONNECTION", state.networkType, Modifier.fillMaxWidth()) }
-                    item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Metric("LINK DOWN", state.downlinkKbps?.let { "%.2f Mbps".format(it / 1000.0) } ?: "—", Modifier.weight(1f))
-                        Metric("LINK UP", state.uplinkKbps?.let { "%.2f Mbps".format(it / 1000.0) } ?: "—", Modifier.weight(1f))
-                    } }
-                    item {
-                        Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("HTTPS RESPONSE TIME", color = Cyan, fontWeight = FontWeight.Bold)
-                                Text(state.latencyText, color = Color.White, fontSize = 22.sp)
-                                state.error?.let { Text(it, color = Amber, fontSize = 11.sp) }
-                                Button(onClick = { vm.runLatencyTest() }, enabled = !state.testing) { Text(if (state.testing) "TESTING…" else "RUN TEST") }
-                                OutlinedButton(onClick = { vm.refresh() }) { Text("REFRESH NETWORK") }
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    item { Info("DNS FILTER ENGINE",
-                        "Matching UDP DNS names are blocked locally; other DNS queries are forwarded to Cloudflare 1.1.1.1.",
-                        "Apps using their own encrypted DNS, DNS-over-TCP or non-DNS ad delivery may bypass this starter filter.") }
-                    item { Metric("BLOCKED DNS", blocked.toString(), Modifier.fillMaxWidth()) }
-                    item { Metric("ALLOWED DNS", allowed.toString(), Modifier.fillMaxWidth()) }
-                }
-                else -> {
-                    item { Info("APPLICATION", "NEXUS AD GUARD • Version 0.8.0\nMinimum Android 10 • Target SDK 35",
-                        "Experimental local DNS filter. Not a complete system-wide ad blocker.") }
-                    item {
-                        OutlinedButton(onClick = {
-                            context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE).edit()
-                                .putLong("blocked", 0L).putLong("allowed", 0L).apply()
-                            blocked = 0L; allowed = 0L
-                        }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("RESET STATISTICS") }
-                    }
-                }
-            }
-            item { Text("NEXUS AD GUARD • ANDROID 10+", color = Muted, fontSize = 9.sp) }
         }
     }
 }
 
 @Composable
-private fun Metric(title: String, value: String, modifier: Modifier) {
-    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Text(title, color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
-            Text(value, color = Cyan, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+private fun MiniCount(label: String, value: Long, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value.toString(), color = color, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = SoftText, fontSize = 9.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun SectionHeading(title: String, subtitle: String) {
+    Column(Modifier.padding(start = 3.dp, bottom = 1.dp)) {
+        Text(title, color = White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+        Text(subtitle, color = SoftText, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun StatCard(title: String, value: String, detail: String,
+                     icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, modifier: Modifier) {
+    Card(
+        modifier = modifier.border(1.dp, Color(0x223C9BC0), RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Glass)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(15.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(title, color = SoftText, fontSize = 9.sp, letterSpacing = 1.sp, maxLines = 1)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(value, color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text(detail, color = SoftText, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun Info(title: String, body: String, note: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(title, color = Cyan, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text(body, color = Color.White, fontSize = 12.sp)
-            Spacer(Modifier.height(8.dp))
-            Text(note, color = Amber, fontSize = 10.sp)
+private fun SmallInfoCard(title: String, value: String,
+                          icon: androidx.compose.ui.graphics.vector.ImageVector,
+                          modifier: Modifier, accent: Color = Neon) {
+    Card(modifier = modifier, shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Glass)) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = accent, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(title, color = SoftText, fontSize = 8.sp, letterSpacing = 1.sp)
+                Text(value, color = White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WideInfoCard(title: String, value: String, detail: String,
+                         icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Glass)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(Color(0x223EC9F4)),
+                contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = Neon)
+            }
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = SoftText, fontSize = 9.sp, letterSpacing = 1.1.sp)
+                Text(value, color = White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(detail, color = SoftText, fontSize = 10.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverageCard() {
+    Card(modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x3348C8EB), RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Glass)) {
+        Column(Modifier.padding(17.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.FilterAlt, null, tint = Neon)
+                Spacer(Modifier.width(9.dp))
+                Text("FILTER ENGINE", color = White, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.weight(1f))
+                Surface(color = Color(0x2249DDB2), shape = CircleShape) {
+                    Text("BETA", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("UDP DNS filtering • IPv4 / IPv6 parsing • Local block responses",
+                color = White, fontSize = 12.sp, lineHeight = 19.sp)
+            Spacer(Modifier.height(9.dp))
+            Text("DNS-over-TCP, complete fragment reassembly and encrypted DNS bypass handling are not implemented yet.",
+                color = Gold, fontSize = 10.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+@Composable
+private fun LatencyCard(value: String, testing: Boolean, error: String?,
+                        run: () -> Unit, refresh: () -> Unit) {
+    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Glass)) {
+        Column(Modifier.fillMaxWidth().padding(17.dp)) {
+            Text("HTTPS RESPONSE TIME", color = Neon, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text(value, color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            if (error != null) Text(error, color = Gold, fontSize = 10.sp)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = run, enabled = !testing, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Speed, null); Spacer(Modifier.width(8.dp))
+                Text(if (testing) "TESTING…" else "RUN SPEED TEST")
+            }
+            OutlinedButton(onClick = refresh, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Refresh, null); Spacer(Modifier.width(8.dp)); Text("REFRESH NETWORK")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterRow(title: String, subtitle: String, supported: Boolean) {
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Glass)) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (supported) Icons.Default.CheckCircle else Icons.Default.Schedule,
+                null, tint = if (supported) Mint else Gold)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(subtitle, color = SoftText, fontSize = 10.sp)
+            }
+            Text(if (supported) "ON" else "PENDING",
+                color = if (supported) Mint else Gold, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun NexusBottomBar(selected: Int, onSelect: (Int) -> Unit) {
+    val names = listOf("HOME", "NETWORK", "FILTERS", "SETTINGS")
+    val icons = listOf(Icons.Default.Shield, Icons.Default.Wifi, Icons.Default.FilterAlt, Icons.Default.Settings)
+    NavigationBar(containerColor = Color(0xFF0B1A2D), tonalElevation = 0.dp) {
+        names.forEachIndexed { index, name ->
+            NavigationBarItem(
+                selected = selected == index,
+                onClick = { onSelect(index) },
+                icon = { Icon(icons[index], contentDescription = name, modifier = Modifier.size(21.dp)) },
+                label = { Text(name, fontSize = 8.sp, letterSpacing = 0.6.sp) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = Night, selectedTextColor = Neon,
+                    indicatorColor = Neon, unselectedIconColor = SoftText,
+                    unselectedTextColor = SoftText
+                )
+            )
         }
     }
 }
