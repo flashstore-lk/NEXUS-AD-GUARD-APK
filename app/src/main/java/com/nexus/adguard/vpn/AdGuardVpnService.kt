@@ -30,34 +30,36 @@ class AdGuardVpnService : VpnService() {
             ACTION_STOP -> stopFiltering()
             ACTION_START -> startFiltering()
         }
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    private fun saveStats(isRunning: Boolean) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean("running", isRunning).putLong("blocked", blockedCount)
+            .putLong("allowed", passedCount).apply()
     }
 
     private fun startFiltering() {
         if (running.get()) return
+        val saved = getSharedPreferences(PREFS, MODE_PRIVATE)
+        blockedCount = saved.getLong("blocked", 0L)
+        passedCount = saved.getLong("allowed", 0L)
         startForeground(NOTIFICATION_ID, notification("Starting local DNS filter"))
         try {
-            val builder = Builder()
-                .setSession("NEXUS AD GUARD")
-                .setMtu(1500)
-                .addAddress("10.111.0.1", 32)
-                .addDnsServer("10.111.0.2")
-                .addRoute("10.111.0.2", 32)
-                .addAddress("fd42:1111:2222::1", 128)
-                .addDnsServer("fd42:1111:2222::2")
-                .addRoute("fd42:1111:2222::2", 128)
-            val established = builder.establish()
+            val established = Builder().setSession("NEXUS AD GUARD").setMtu(1500)
+                .addAddress("10.111.0.1", 32).addDnsServer("10.111.0.2").addRoute("10.111.0.2", 32)
+                .addAddress("fd42:1111:2222::1", 128).addDnsServer("fd42:1111:2222::2")
+                .addRoute("fd42:1111:2222::2", 128).establish()
             if (established == null) {
-                stopSelf()
-                return
+                saveStats(false); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return
             }
             tunnel = established
             running.set(true)
+            saveStats(true)
             worker = thread(name = "NexusDnsTunnel", isDaemon = true) { packetLoop(established) }
-        } catch (e: Exception) {
-            running.set(false)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        } catch (_: Exception) {
+            running.set(false); saveStats(false)
+            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
         }
     }
 
@@ -65,9 +67,8 @@ class AdGuardVpnService : VpnService() {
         val input = FileInputStream(fd.fileDescriptor)
         val output = FileOutputStream(fd.fileDescriptor)
         val buffer = ByteArray(32767)
-        val rules = try {
-            assets.open("hosts.txt").bufferedReader().useLines { it.toList() }
-        } catch (_: Exception) { emptyList() }
+        val rules = try { assets.open("hosts.txt").bufferedReader().useLines { it.toList() } }
+            catch (_: Exception) { emptyList() }
         val filter = DomainFilter.fromLines(rules)
         while (running.get()) {
             try {
@@ -76,14 +77,12 @@ class AdGuardVpnService : VpnService() {
                 val parsed = UdpDnsPacket.parse(buffer, count) ?: continue
                 val query = DnsWire.readQuery(parsed.dns) ?: continue
                 val response = if (filter.isBlocked(query.name)) {
-                    blockedCount++
-                    DnsWire.nxdomain(parsed.dns)
+                    blockedCount++; saveStats(true); DnsWire.nxdomain(parsed.dns)
                 } else {
-                    passedCount++
-                    forwardDns(parsed.dns) ?: continue
+                    val forwarded = forwardDns(parsed.dns) ?: continue
+                    passedCount++; saveStats(true); forwarded
                 }
-                val packet = UdpDnsPacket.buildResponse(parsed, response)
-                output.write(packet)
+                output.write(UdpDnsPacket.buildResponse(parsed, response))
             } catch (_: Exception) {
                 if (running.get()) continue else break
             }
@@ -103,48 +102,35 @@ class AdGuardVpnService : VpnService() {
             val packet = DatagramPacket(data, data.size)
             socket.receive(packet)
             packet.data.copyOf(packet.length)
-        } catch (_: Exception) {
-            null
-        } finally {
-            socket?.close()
-        }
+        } catch (_: Exception) { null } finally { socket?.close() }
     }
 
     private fun stopFiltering() {
         running.set(false)
         try { tunnel?.close() } catch (_: Exception) {}
-        tunnel = null
-        worker?.interrupt()
-        worker = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        tunnel = null; worker?.interrupt(); worker = null
+        saveStats(false)
+        stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
     }
 
     private fun notification(message: String): Notification {
-        val channelId = "nexus_dns_filter"
+        val channel = "nexus_dns_filter"
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(channelId, "NEXUS DNS protection", NotificationManager.IMPORTANCE_LOW)
-            )
+                NotificationChannel(channel, "NEXUS DNS protection", NotificationManager.IMPORTANCE_LOW))
         }
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channel)
             else @Suppress("DEPRECATION") Notification.Builder(this)
-        return builder.setContentTitle("NEXUS AD GUARD")
-            .setContentText(message)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setOngoing(true)
-            .build()
+        return builder.setContentTitle("NEXUS AD GUARD").setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_lock_lock).setOngoing(true).build()
     }
 
-    override fun onRevoke() {
-        stopFiltering()
-        super.onRevoke()
-    }
+    override fun onRevoke() { stopFiltering(); super.onRevoke() }
 
     override fun onDestroy() {
         running.set(false)
         try { tunnel?.close() } catch (_: Exception) {}
-        tunnel = null
+        tunnel = null; saveStats(false)
         super.onDestroy()
     }
 
@@ -152,5 +138,6 @@ class AdGuardVpnService : VpnService() {
         const val ACTION_START = "com.nexus.adguard.action.START"
         const val ACTION_STOP = "com.nexus.adguard.action.STOP"
         private const val NOTIFICATION_ID = 101
+        private const val PREFS = "nexus_filter_stats"
     }
 }
