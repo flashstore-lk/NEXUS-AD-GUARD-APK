@@ -37,6 +37,7 @@ import com.nexus.adguard.monitor.NetworkViewModel
 import com.nexus.adguard.vpn.AdGuardVpnService
 import com.nexus.adguard.vpn.FilterStats
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val Night = Color(0xFF050B16)
 private val Navy = Color(0xFF0A1729)
@@ -170,26 +171,7 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
                                 Icons.Default.Info)
                         }
                     }
-                    else -> item {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            SectionHeading("PREFERENCES", "NEXUS AD GUARD")
-                            WideInfoCard("APP VERSION", "0.9.2", "Android 10 and newer • Experimental build", Icons.Default.Info)
-                            WideInfoCard("PRIVACY",  "Local VPN-based DNS filtering",
-                                "Uses Android VPN permission to route DNS queries locally. HTTPS content is not decrypted or inspected.", Icons.Default.PrivacyTip)
-                            OutlinedButton(
-                                onClick = {
-                                    FilterStats.reset(context)
-                                    blocked = 0L; allowed = 0L
-                                },
-                                modifier = Modifier.fillMaxWidth().height(52.dp),
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                Icon(Icons.Default.Refresh, null)
-                                Spacer(Modifier.width(9.dp))
-                                Text("RESET STATISTICS", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                            }
-                        }
-                    }
+                    else -> item { ManagementScreen(context) }
                 }
                 item {
                     Text("NEXUS AD GUARD  •  BUILT FOR PRIVACY", color = SoftText,
@@ -478,4 +460,113 @@ private fun SignalCard(dbm: Int?) {
     OutlinedButton(onClick = {
         context.startActivity(Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
     }, modifier = Modifier.fillMaxWidth()) { Text("SWITCH NETWORK") }
+}
+
+
+@Composable
+private fun ManagementScreen(context: android.content.Context) {
+    var whiteInput by remember { mutableStateOf("") }
+    var blockInput by remember { mutableStateOf("") }
+    var whitelist by remember { mutableStateOf(RulesStore.whitelist(context).toList().sorted()) }
+    var custom by remember { mutableStateOf(RulesStore.customBlocked(context).toList().sorted()) }
+    var logs by remember { mutableStateOf(RulesStore.logs(context)) }
+    var updateMessage by remember { mutableStateOf("Checking blocklist status…") }
+    var updating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun reload() {
+        whitelist = RulesStore.whitelist(context).toList().sorted()
+        custom = RulesStore.customBlocked(context).toList().sorted()
+        logs = RulesStore.logs(context)
+
+        context.startService(
+            Intent(context, AdGuardVpnService::class.java)
+                .setAction(AdGuardVpnService.ACTION_RELOAD_RULES)
+        )
+    }
+    fun updateList() {
+        if (updating) return
+        updating = true
+        updateMessage = "Updating community blocklist…"
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val result = RulesStore.updateBlocklist(context)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                updateMessage = result.fold({ "Updated: ${it} domains" }, { "Update failed: ${it.message ?: "network error"}" })
+                if (result.isSuccess) reload()
+                updating = false
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (RulesStore.shouldAutoUpdate(context)) updateList()
+        else updateMessage = "Blocklist is up to date (24-hour check)"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SectionHeading("SMART RULES", "Whitelist & custom blocklist")
+        WideInfoCard("WHITELIST", "Always allow selected domains",
+            "Whitelist rules override built-in, downloaded and custom block rules.", Icons.Default.VerifiedUser)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = whiteInput, onValueChange = { whiteInput = it },
+                modifier = Modifier.weight(1f), singleLine = true, label = { Text("example.com") })
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                RulesStore.addWhitelist(context, whiteInput)
+                whiteInput = ""; reload()
+            }, enabled = whiteInput.isNotBlank()) { Text("ADD") }
+        }
+        whitelist.forEach { domain ->
+            RuleLine(domain) { RulesStore.removeWhitelist(context, domain); reload() }
+        }
+
+        Divider(color = SoftText.copy(alpha = .25f))
+        WideInfoCard("CUSTOM BLOCKLIST", "Block your own domains",
+            "Domains and their subdomains will be blocked while protection is running.", Icons.Default.Block)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = blockInput, onValueChange = { blockInput = it },
+                modifier = Modifier.weight(1f), singleLine = true, label = { Text("ads.example.com") })
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = {
+                RulesStore.addCustomBlocked(context, blockInput)
+                blockInput = ""; reload()
+            }, enabled = blockInput.isNotBlank()) { Text("ADD") }
+        }
+        custom.forEach { domain ->
+            RuleLine(domain) { RulesStore.removeCustomBlocked(context, domain); reload() }
+        }
+
+        Divider(color = SoftText.copy(alpha = .25f))
+        SectionHeading("AUTO UPDATE", "Community DNS blocklist")
+        WideInfoCard("REMOTE LIST", "StevenBlack hosts",
+            "Checks for updates when this screen opens, at most once every 24 hours. Manual update is also available.", Icons.Default.CloudSync)
+        Text(updateMessage, color = SoftText, fontSize = 12.sp)
+        Button(onClick = { updateList() }, enabled = !updating, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Sync, null); Spacer(Modifier.width(8.dp))
+            Text(if (updating) "UPDATING…" else "UPDATE BLOCKLIST NOW")
+        }
+
+        Divider(color = SoftText.copy(alpha = .25f))
+        SectionHeading("BLOCKED DOMAINS", "Latest 200 blocked DNS requests")
+        if (logs.isEmpty()) Text("No blocked domains recorded yet.", color = SoftText)
+        logs.take(30).forEach { entry ->
+            val domain = entry.substringAfter('|', entry)
+            val time = entry.substringBefore('|').toLongOrNull()
+            val stamp = time?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "Recorded"
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Glass).padding(12.dp)) {
+                Text(domain, color = White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(stamp, color = SoftText, fontSize = 10.sp)
+            }
+        }
+        OutlinedButton(onClick = { RulesStore.clearLogs(context); reload() },
+            modifier = Modifier.fillMaxWidth()) { Text("CLEAR BLOCK LOG") }
+    }
+}
+
+@Composable
+private fun RuleLine(domain: String, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Glass).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(domain, modifier = Modifier.weight(1f), color = White, fontSize = 12.sp)
+        IconButton(onClick = onRemove) { Icon(Icons.Default.Close, "Remove", tint = Gold) }
+    }
 }

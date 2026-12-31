@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.nexus.adguard.RulesStore
 import com.nexus.adguard.engine.DomainFilter
 import com.nexus.adguard.engine.DnsWire
 import com.nexus.adguard.engine.UdpDnsPacket
@@ -25,10 +26,50 @@ class AdGuardVpnService : VpnService() {
     @Volatile private var blockedCount = 0L
     @Volatile private var passedCount = 0L
 
+    private data class RuleSnapshot(
+        val blocked: DomainFilter,
+        val allowed: DomainFilter
+    )
+
+    @Volatile
+    private var ruleSnapshot = RuleSnapshot(
+        DomainFilter(emptySet()),
+        DomainFilter(emptySet())
+    )
+
+    @Synchronized
+    private fun reloadRules() {
+        val baseRules = try {
+            assets.open("hosts.txt").bufferedReader().useLines { it.toList() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        val blocked = baseRules +
+            RulesStore.remoteBlocked(this).toList() +
+            RulesStore.customBlocked(this).toList()
+
+        val allowed = RulesStore.whitelist(this).toList()
+
+        ruleSnapshot = RuleSnapshot(
+            DomainFilter.fromLines(blocked),
+            DomainFilter.fromLines(allowed)
+        )
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopFiltering()
             ACTION_START -> startFiltering()
+            ACTION_RELOAD_RULES -> {
+                if (running.get()) {
+                    thread(name = "NexusRulesReload", isDaemon = true) {
+                        if (running.get()) reloadRules()
+                    }
+                } else {
+                    stopSelf(startId)
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -67,17 +108,17 @@ class AdGuardVpnService : VpnService() {
         val input = FileInputStream(fd.fileDescriptor)
         val output = FileOutputStream(fd.fileDescriptor)
         val buffer = ByteArray(32767)
-        val rules = try { assets.open("hosts.txt").bufferedReader().useLines { it.toList() } }
-            catch (_: Exception) { emptyList() }
-        val filter = DomainFilter.fromLines(rules)
+        reloadRules()
         while (running.get()) {
             try {
                 val count = input.read(buffer)
                 if (count <= 0) continue
                 val parsed = UdpDnsPacket.parse(buffer, count) ?: continue
                 val query = DnsWire.readQuery(parsed.dns) ?: continue
-                val response = if (filter.isBlocked(query.name)) {
-                    blockedCount++; saveStats(true); DnsWire.nxdomain(parsed.dns)
+                val currentRules = ruleSnapshot
+                val response = if (currentRules.blocked.isBlocked(query.name) &&
+                    !currentRules.allowed.isBlocked(query.name)) {
+                    blockedCount++; RulesStore.recordBlocked(this, query.name); saveStats(true); DnsWire.nxdomain(parsed.dns)
                 } else {
                     val forwarded = forwardDns(parsed.dns) ?: continue
                     passedCount++; saveStats(true); forwarded
@@ -137,6 +178,7 @@ class AdGuardVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.nexus.adguard.action.START"
         const val ACTION_STOP = "com.nexus.adguard.action.STOP"
+        const val ACTION_RELOAD_RULES = "com.nexus.adguard.action.RELOAD_RULES"
         private const val NOTIFICATION_ID = 101
         private const val PREFS = "nexus_filter_stats"
     }

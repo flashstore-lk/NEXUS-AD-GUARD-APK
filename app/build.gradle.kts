@@ -10,8 +10,8 @@ android {
         applicationId = "com.nexus.adguard"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.9.2"
+        versionCode = 11
+        versionName = "3.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
