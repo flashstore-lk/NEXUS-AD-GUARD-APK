@@ -19,7 +19,7 @@ object DnsWire {
             labels += String(message, p + 1, size, Charsets.US_ASCII)
             p += size + 1
         }
-        if (labels.isEmpty() || p + 5 >= length) return null
+        if (labels.isEmpty() || p + 4 > length) return null
         return Query(labels.joinToString(".").lowercase(), u16(message, 0))
     }
 
