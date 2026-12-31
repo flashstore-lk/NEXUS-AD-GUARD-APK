@@ -168,7 +168,7 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
                     else -> item {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             SectionHeading("PREFERENCES", "NEXUS AD GUARD")
-                            WideInfoCard("APP VERSION", "0.9.0", "Android 10 and newer • Experimental build", Icons.Default.Info)
+                            WideInfoCard("APP VERSION", "0.9.2", "Android 10 and newer • Experimental build", Icons.Default.Info)
                             WideInfoCard("PRIVACY", "Local VPN-based DNS filtering",
                                 "The app does not decrypt HTTPS traffic or inspect page contents.", Icons.Default.PrivacyTip)
                             OutlinedButton(

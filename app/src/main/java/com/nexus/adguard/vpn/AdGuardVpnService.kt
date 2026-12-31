@@ -101,7 +101,7 @@ class AdGuardVpnService : VpnService() {
             val data = ByteArray(4096)
             val packet = DatagramPacket(data, data.size)
             socket.receive(packet)
-            packet.data.copyOf(packet.length)
+            packet.data.copyOf(packet.length).takeIf { DnsWire.isResponseTo(query, it) }
         } catch (_: Exception) { null } finally { socket?.close() }
     }
 
