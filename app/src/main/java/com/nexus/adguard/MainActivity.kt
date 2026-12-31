@@ -140,44 +140,50 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
                         }
                         item { CoverageCard() }
                     }
-                    1 -> {
-                        SectionHeading("NETWORK MONITOR", "Connection diagnostics")
-                        WideInfoCard("CONNECTED NETWORK", state.networkType, "Active Android network", Icons.Default.Wifi)
-                        Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                            StatCard("LINK DOWN", state.downlinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
-                                "Mbps estimate", Icons.Default.ArrowDownward, Neon, Modifier.weight(1f))
-                            StatCard("LINK UP", state.uplinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
-                                "Mbps estimate", Icons.Default.ArrowUpward, Blue, Modifier.weight(1f))
+                    1 -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            SectionHeading("NETWORK MONITOR", "Connection diagnostics")
+                            WideInfoCard("CONNECTED NETWORK", state.networkType, "Active Android network", Icons.Default.Wifi)
+                            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                StatCard("LINK DOWN", state.downlinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
+                                    "Mbps estimate", Icons.Default.ArrowDownward, Neon, Modifier.weight(1f))
+                                StatCard("LINK UP", state.uplinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
+                                    "Mbps estimate", Icons.Default.ArrowUpward, Blue, Modifier.weight(1f))
+                            }
+                            LatencyCard(state.latencyText, state.testing, state.error, { vm.runLatencyTest() }, { vm.refresh() })
                         }
-                        LatencyCard(state.latencyText, state.testing, state.error, { vm.runLatencyTest() }, { vm.refresh() })
                     }
-                    2 -> {
-                        SectionHeading("SMART FILTERS", "What NEXUS currently checks")
-                        FilterRow("DNS domain filtering", "Active for parsed UDP DNS requests", true)
-                        FilterRow("IPv4 / IPv6 UDP parsing", "Supported by current packet parser", true)
-                        FilterRow("DNS-over-TCP", "Not implemented yet", false)
-                        FilterRow("Encrypted DNS bypass handling", "DoH / DoT are not filtered", false)
-                        FilterRow("Fragment reassembly", "Full reassembly is not implemented", false)
-                        WideInfoCard("FILTER COUNTERS", "$blocked blocked  •  $allowed allowed",
-                            "These count processed DNS requests, not every ad or network packet.", Icons.Default.Analytics)
+                    2 -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionHeading("SMART FILTERS", "What NEXUS currently checks")
+                            FilterRow("DNS domain filtering", "Active for parsed UDP DNS requests", true)
+                            FilterRow("IPv4 / IPv6 UDP parsing", "Supported by current packet parser", true)
+                            FilterRow("DNS-over-TCP", "Not implemented yet", false)
+                            FilterRow("Encrypted DNS bypass handling", "DoH / DoT are not filtered", false)
+                            FilterRow("Fragment reassembly", "Full reassembly is not implemented", false)
+                            WideInfoCard("FILTER COUNTERS", "$blocked blocked  •  $allowed allowed",
+                                "These count processed DNS requests, not every ad or network packet.", Icons.Default.Analytics)
+                        }
                     }
-                    else -> {
-                        SectionHeading("PREFERENCES", "NEXUS AD GUARD")
-                        WideInfoCard("APP VERSION", "0.9.0", "Android 10 and newer • Experimental build", Icons.Default.Info)
-                        WideInfoCard("PRIVACY", "Local VPN-based DNS filtering",
-                            "The app does not decrypt HTTPS traffic or inspect page contents.", Icons.Default.PrivacyTip)
-                        OutlinedButton(
-                            onClick = {
-                                context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE)
-                                    .edit().putLong("blocked", 0L).putLong("allowed", 0L).apply()
-                                blocked = 0L; allowed = 0L
-                            },
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, null)
-                            Spacer(Modifier.width(9.dp))
-                            Text("RESET STATISTICS", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    else -> item {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            SectionHeading("PREFERENCES", "NEXUS AD GUARD")
+                            WideInfoCard("APP VERSION", "0.9.0", "Android 10 and newer • Experimental build", Icons.Default.Info)
+                            WideInfoCard("PRIVACY", "Local VPN-based DNS filtering",
+                                "The app does not decrypt HTTPS traffic or inspect page contents.", Icons.Default.PrivacyTip)
+                            OutlinedButton(
+                                onClick = {
+                                    context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE)
+                                        .edit().putLong("blocked", 0L).putLong("allowed", 0L).apply()
+                                    blocked = 0L; allowed = 0L
+                                },
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, null)
+                                Spacer(Modifier.width(9.dp))
+                                Text("RESET STATISTICS", fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            }
                         }
                     }
                 }
