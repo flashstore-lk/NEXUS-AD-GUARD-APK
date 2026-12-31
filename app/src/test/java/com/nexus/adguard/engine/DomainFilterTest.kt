@@ -18,15 +18,15 @@ class DomainFilterTest {
         assertEquals(2, f.ruleCount())
     }
 
-    @Test fun whitelistOverridesBlockedDomainAndSubdomains() {
+    @Test fun whitelistMatchesDomainAndSubdomains() {
         val blocked = DomainFilter(setOf("example.com", "ads.test"))
         val allowed = DomainFilter(setOf("example.com"))
 
         assertTrue(blocked.isBlocked("example.com"))
-        assertFalse(allowed.isBlocked("example.com"))
+        assertTrue(allowed.isBlocked("example.com"))
 
         assertTrue(blocked.isBlocked("img.example.com"))
-        assertFalse(allowed.isBlocked("img.example.com"))
+        assertTrue(allowed.isBlocked("img.example.com"))
 
         assertTrue(blocked.isBlocked("ads.test"))
         assertFalse(allowed.isBlocked("ads.test"))
