@@ -7,49 +7,143 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.nexus.adguard.engine.DomainFilter
+import com.nexus.adguard.engine.DnsWire
+import com.nexus.adguard.engine.UdpDnsPacket
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
-/**
- * Safe VPN integration scaffold. This milestone deliberately does not establish
- * a TUN interface or claim to filter traffic. A production DNS-only VPN needs
- * packet parsing, DNS forwarding, encrypted upstream transport, IPv4/IPv6,
- * TCP fallback, checksums, lifecycle recovery and extensive device testing.
- */
 class AdGuardVpnService : VpnService() {
-    private var tunnel: ParcelFileDescriptor? = null
+    @Volatile private var tunnel: ParcelFileDescriptor? = null
+    private val running = AtomicBoolean(false)
+    @Volatile private var worker: Thread? = null
+    @Volatile private var blockedCount = 0L
+    @Volatile private var passedCount = 0L
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) stopSelf()
-        if (intent?.action == ACTION_START) {
-            startForeground(NOTIFICATION_ID, buildNotification())
-            // Intentionally not calling Builder.establish() until packet engine is complete.
+        when (intent?.action) {
+            ACTION_STOP -> stopFiltering()
+            ACTION_START -> startFiltering()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
-    private fun buildNotification(): Notification {
-        val channelId = "nexus_protection"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(channelId, "NEXUS protection", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    private fun startFiltering() {
+        if (running.get()) return
+        startForeground(NOTIFICATION_ID, notification("Starting local DNS filter"))
+        try {
+            val builder = Builder()
+                .setSession("NEXUS AD GUARD")
+                .setMtu(1500)
+                .addAddress("10.111.0.1", 32)
+                .addDnsServer("10.111.0.2")
+                .addRoute("10.111.0.2", 32)
+                .addAddress("fd42:1111:2222::1", 128)
+                .addDnsServer("fd42:1111:2222::2")
+                .addRoute("fd42:1111:2222::2", 128)
+            val established = builder.establish()
+            if (established == null) {
+                stopSelf()
+                return
+            }
+            tunnel = established
+            running.set(true)
+            worker = thread(name = "NexusDnsTunnel", isDaemon = true) { packetLoop(established) }
+        } catch (e: Exception) {
+            running.set(false)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, channelId)
-                .setContentTitle("NEXUS AD GUARD")
-                .setContentText("VPN engine integration is not active in this build")
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-                .setContentTitle("NEXUS AD GUARD")
-                .setContentText("VPN engine integration is not active in this build")
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .build()
+    }
+
+    private fun packetLoop(fd: ParcelFileDescriptor) {
+        val input = FileInputStream(fd.fileDescriptor)
+        val output = FileOutputStream(fd.fileDescriptor)
+        val buffer = ByteArray(32767)
+        val rules = try {
+            assets.open("hosts.txt").bufferedReader().useLines { it.toList() }
+        } catch (_: Exception) { emptyList() }
+        val filter = DomainFilter.fromLines(rules)
+        while (running.get()) {
+            try {
+                val count = input.read(buffer)
+                if (count <= 0) continue
+                val parsed = UdpDnsPacket.parse(buffer, count) ?: continue
+                val query = DnsWire.readQuery(parsed.dns) ?: continue
+                val response = if (filter.isBlocked(query.name)) {
+                    blockedCount++
+                    DnsWire.nxdomain(parsed.dns)
+                } else {
+                    passedCount++
+                    forwardDns(parsed.dns) ?: continue
+                }
+                val packet = UdpDnsPacket.buildResponse(parsed, response)
+                output.write(packet)
+            } catch (_: Exception) {
+                if (running.get()) continue else break
+            }
         }
+        try { input.close() } catch (_: Exception) {}
+    }
+
+    private fun forwardDns(query: ByteArray): ByteArray? {
+        var socket: DatagramSocket? = null
+        return try {
+            socket = DatagramSocket()
+            if (!protect(socket)) return null
+            socket.soTimeout = 4500
+            val address = InetAddress.getByName("1.1.1.1")
+            socket.send(DatagramPacket(query, query.size, address, 53))
+            val data = ByteArray(4096)
+            val packet = DatagramPacket(data, data.size)
+            socket.receive(packet)
+            packet.data.copyOf(packet.length)
+        } catch (_: Exception) {
+            null
+        } finally {
+            socket?.close()
+        }
+    }
+
+    private fun stopFiltering() {
+        running.set(false)
+        try { tunnel?.close() } catch (_: Exception) {}
+        tunnel = null
+        worker?.interrupt()
+        worker = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun notification(message: String): Notification {
+        val channelId = "nexus_dns_filter"
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(channelId, "NEXUS DNS protection", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, channelId)
+            else @Suppress("DEPRECATION") Notification.Builder(this)
+        return builder.setContentTitle("NEXUS AD GUARD")
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onRevoke() {
+        stopFiltering()
+        super.onRevoke()
     }
 
     override fun onDestroy() {
-        tunnel?.close()
+        running.set(false)
+        try { tunnel?.close() } catch (_: Exception) {}
         tunnel = null
         super.onDestroy()
     }

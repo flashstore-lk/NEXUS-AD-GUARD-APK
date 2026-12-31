@@ -16,7 +16,6 @@ import java.net.URL
 
 data class NetworkUiState(
     val networkType: String = "Checking…",
-    val signalLevel: Int? = null,
     val downlinkKbps: Int? = null,
     val uplinkKbps: Int? = null,
     val latencyText: String = "Not tested",
@@ -29,9 +28,8 @@ class NetworkViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<NetworkUiState> = _state.asStateFlow()
 
     fun refresh() {
-        val cm = getApplication<Application>()
-            .getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.activeNetwork?.let(cm::getNetworkCapabilities)
         val type = when {
             caps == null -> "Offline"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
@@ -39,39 +37,26 @@ class NetworkViewModel(app: Application) : AndroidViewModel(app) {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
             else -> "Other"
         }
-        _state.value = _state.value.copy(
-            networkType = type,
+        _state.value = _state.value.copy(networkType = type,
             downlinkKbps = caps?.linkDownstreamBandwidthKbps,
-            uplinkKbps = caps?.linkUpstreamBandwidthKbps,
-            error = null
-        )
+            uplinkKbps = caps?.linkUpstreamBandwidthKbps, error = null)
     }
 
     fun runLatencyTest() {
         if (_state.value.testing) return
         _state.value = _state.value.copy(testing = true, error = null, latencyText = "Measuring…")
         viewModelScope.launch(Dispatchers.IO) {
+            var c: HttpURLConnection? = null
             try {
                 val start = System.nanoTime()
-                val conn = (URL("https://www.gstatic.com/generate_204").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 7000
-                    readTimeout = 7000
-                    instanceFollowRedirects = false
-                    requestMethod = "GET"
-                }
-                val code = conn.responseCode
-                conn.disconnect()
+                c = URL("https://www.gstatic.com/generate_204").openConnection() as HttpURLConnection
+                c.connectTimeout = 6000; c.readTimeout = 6000
+                val code = c.responseCode
                 val ms = (System.nanoTime() - start) / 1_000_000
-                _state.value = _state.value.copy(
-                    testing = false,
-                    latencyText = if (code in 200..399) "$ms ms" else "Endpoint HTTP $code"
-                )
+                _state.value = _state.value.copy(testing = false, latencyText = if (code in 200..399) "$ms ms" else "HTTP $code")
             } catch (e: Exception) {
-                _state.value = _state.value.copy(
-                    testing = false, latencyText = "Test failed",
-                    error = e.message ?: "Network diagnostic failed"
-                )
-            }
+                _state.value = _state.value.copy(testing = false, latencyText = "Test failed", error = e.message ?: "Diagnostic failed")
+            } finally { c?.disconnect() }
         }
     }
 }

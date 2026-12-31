@@ -1,0 +1,16 @@
+# Small starter ruleset. Add one domain per line.
+# Rules match the exact domain and its subdomains.
+doubleclick.net
+googlesyndication.com
+googleadservices.com
+adservice.google.com
+adnxs.com
+adsrvr.org
+adform.net
+advertising.com
+taboola.com
+outbrain.com
+scorecardresearch.com
+criteo.com
+branch.io
+app-measurement.com
