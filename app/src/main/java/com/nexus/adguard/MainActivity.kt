@@ -22,12 +22,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nexus.adguard.monitor.NetworkViewModel
 import com.nexus.adguard.vpn.AdGuardVpnService
+import com.nexus.adguard.vpn.FilterStats
 import kotlinx.coroutines.delay
 
 private val Night = Color(0xFF050B16)
@@ -70,10 +71,9 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
     var allowed by remember { mutableLongStateOf(0L) }
 
     fun refreshStats() {
-        val prefs = context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE)
-        active = prefs.getBoolean("running", false)
-        blocked = prefs.getLong("blocked", 0L)
-        allowed = prefs.getLong("allowed", 0L)
+        active = FilterStats.running
+        blocked = FilterStats.blocked.get()
+        allowed = FilterStats.allowed.get()
     }
 
     val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -86,8 +86,9 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
 
     LaunchedEffect(Unit) {
         vm.refresh()
+        FilterStats.load(context)
         refreshStats()
-        while (true) { delay(900); refreshStats() }
+        while (true) { delay(900); refreshStats(); vm.refresh() }
     }
 
     Scaffold(
@@ -150,31 +151,34 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
                                 StatCard("LINK UP", state.uplinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
                                     "Mbps estimate", Icons.Default.ArrowUpward, Blue, Modifier.weight(1f))
                             }
+                            IspCard()
+                            SignalCard(state.signalDbm)
                             LatencyCard(state.latencyText, state.testing, state.error, { vm.runLatencyTest() }, { vm.refresh() })
                         }
                     }
                     2 -> item {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeading("SMART FILTERS", "What NEXUS currently checks")
-                            FilterRow("DNS domain filtering", "Active for parsed UDP DNS requests", true)
-                            FilterRow("IPv4 / IPv6 UDP parsing", "Supported by current packet parser", true)
-                            FilterRow("DNS-over-TCP", "Not implemented yet", false)
-                            FilterRow("Encrypted DNS bypass handling", "DoH / DoT are not filtered", false)
-                            FilterRow("Fragment reassembly", "Full reassembly is not implemented", false)
+                            FilterRow("Ad & tracker blocking", "DNS domain blocklist", true)
+                            FilterRow("Known encrypted-DNS endpoints", "Blocks selected resolver hostnames only; not all DoH / DoT", true)
+                            FilterRow("DNS provider profiles", "Auto, Cloudflare or Google; saved per network", true)
+                            FilterRow("Large DNS replies", "Retries truncated UDP replies over DNS-over-TCP", true)
                             WideInfoCard("FILTER COUNTERS", "$blocked blocked  •  $allowed allowed",
                                 "These count processed DNS requests, not every ad or network packet.", Icons.Default.Analytics)
+                            WideInfoCard("COVERAGE LIMITS", "DNS-level protection",
+                                "Does not inspect HTTPS content. Same-domain ads, app-bundled ads and some encrypted DNS traffic may not be blocked.",
+                                Icons.Default.Info)
                         }
                     }
                     else -> item {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             SectionHeading("PREFERENCES", "NEXUS AD GUARD")
                             WideInfoCard("APP VERSION", "0.9.2", "Android 10 and newer • Experimental build", Icons.Default.Info)
-                            WideInfoCard("PRIVACY", "Local VPN-based DNS filtering",
-                                "The app does not decrypt HTTPS traffic or inspect page contents.", Icons.Default.PrivacyTip)
+                            WideInfoCard("PRIVACY",  "Local VPN-based DNS filtering",
+                                "Uses Android VPN permission to route DNS queries locally. HTTPS content is not decrypted or inspected.", Icons.Default.PrivacyTip)
                             OutlinedButton(
                                 onClick = {
-                                    context.getSharedPreferences("nexus_filter_stats", android.content.Context.MODE_PRIVATE)
-                                        .edit().putLong("blocked", 0L).putLong("allowed", 0L).apply()
+                                    FilterStats.reset(context)
                                     blocked = 0L; allowed = 0L
                                 },
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -204,12 +208,24 @@ private fun Header() {
             .border(1.dp, Color(0x334BD7F4), RoundedCornerShape(22.dp)).padding(13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Uses the logo resource already included in the repository.
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.nexus_logo),
-            contentDescription = "NEXUS AD GUARD logo",
-            modifier = Modifier.size(66.dp).clip(RoundedCornerShape(15.dp))
-        )
+        Box(
+            Modifier.size(58.dp).clip(RoundedCornerShape(18.dp))
+                .background(Brush.radialGradient(listOf(Color(0xFF17466A), Color(0xFF0A1A30))))
+                .border(1.dp, Color(0x6655DDF7), RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(46.dp)) {
+                drawCircle(Color(0x6655DDF7), radius = size.minDimension * 0.43f,
+                    style = Stroke(width = 1.4.dp.toPx()))
+                drawCircle(Color(0x8855DDF7), radius = size.minDimension * 0.27f,
+                    style = Stroke(width = 1.dp.toPx()))
+                drawLine(Neon, androidx.compose.ui.geometry.Offset(size.width * .12f, size.height * .5f),
+                    androidx.compose.ui.geometry.Offset(size.width * .88f, size.height * .5f), 1.dp.toPx())
+                drawLine(Neon, androidx.compose.ui.geometry.Offset(size.width * .5f, size.height * .12f),
+                    androidx.compose.ui.geometry.Offset(size.width * .5f, size.height * .88f), 1.dp.toPx())
+            }
+            Icon(Icons.Default.Bolt, "NEXUS system symbol", tint = Neon, modifier = Modifier.size(27.dp))
+        }
         Spacer(Modifier.width(13.dp))
         Column(Modifier.weight(1f)) {
             Text("N E X U S", color = Neon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -223,7 +239,7 @@ private fun Header() {
 @Composable
 private fun ProtectionHero(active: Boolean, blocked: Long, allowed: Long, onToggle: () -> Unit) {
     val infinite = rememberInfiniteTransition(label = "heroGlow")
-    val glow by infinite.animateFloat(
+    val glow = infinite.animateFloat(
         initialValue = 0.35f, targetValue = 0.9f,
         animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse), label = "glow"
     )
@@ -243,10 +259,11 @@ private fun ProtectionHero(active: Boolean, blocked: Long, allowed: Long, onTogg
                     letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(13.dp))
                 Box(contentAlignment = Alignment.Center) {
+                    // glow is read only while drawing, so the card is not recomposed every frame.
                     Canvas(Modifier.size(142.dp)) {
                         drawCircle(Color(0x224BD8F4), style = Stroke(width = 2.dp.toPx()))
                         drawCircle(
-                            Brush.sweepGradient(listOf(Neon.copy(alpha = glow), Blue, Mint, Neon)),
+                            Brush.sweepGradient(listOf(Neon.copy(alpha = glow.value), Blue, Mint, Neon)),
                             style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
                         )
                     }
@@ -256,7 +273,7 @@ private fun ProtectionHero(active: Boolean, blocked: Long, allowed: Long, onTogg
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Default.Shield, null, tint = if (active) Mint else Neon,
-                            modifier = Modifier.size(64.dp).alpha(if (active) glow else 0.95f))
+                            modifier = Modifier.size(64.dp).graphicsLayer { alpha = if (active) glow.value else 0.95f })
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -386,10 +403,10 @@ private fun CoverageCard() {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("UDP DNS filtering • IPv4 / IPv6 parsing • Local block responses",
+            Text("UDP DNS filtering • IPv4 / IPv6 parsing • DNS-over-TCP retry",
                 color = White, fontSize = 12.sp, lineHeight = 19.sp)
             Spacer(Modifier.height(9.dp))
-            Text("DNS-over-TCP, complete fragment reassembly and encrypted DNS bypass handling are not implemented yet.",
+            Text("DNS filtering cannot remove every ad. Same-domain ads and some encrypted DNS traffic may bypass domain rules.",
                 color = Gold, fontSize = 10.sp, lineHeight = 16.sp)
         }
     }
@@ -400,7 +417,7 @@ private fun LatencyCard(value: String, testing: Boolean, error: String?,
                         run: () -> Unit, refresh: () -> Unit) {
     Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Glass)) {
         Column(Modifier.fillMaxWidth().padding(17.dp)) {
-            Text("HTTPS RESPONSE TIME", color = Neon, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            Text("SPEED TEST", color = Neon, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
             Text(value, color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             if (error != null) Text(error, color = Gold, fontSize = 10.sp)
             Spacer(Modifier.height(12.dp))
@@ -451,4 +468,14 @@ private fun NexusBottomBar(selected: Int, onSelect: (Int) -> Unit) {
             )
         }
     }
+}
+
+@Composable
+private fun SignalCard(dbm: Int?) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    WideInfoCard("SIGNAL STRENGTH", dbm?.let { "$it dBm" } ?: "Not reported by this device",
+        "Closer to 0 is better. Move around to find the strongest spot.", Icons.Default.SignalCellularAlt)
+    OutlinedButton(onClick = {
+        context.startActivity(Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+    }, modifier = Modifier.fillMaxWidth()) { Text("SWITCH NETWORK") }
 }
