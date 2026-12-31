@@ -1,0 +1,11 @@
+Use the supplied image as the NEXUS AD GUARD launcher icon.
+
+In app/src/main/AndroidManifest.xml, inside the existing <application ...> opening tag,
+make sure these attributes are present:
+
+    android:icon="@mipmap/ic_launcher"
+    android:roundIcon="@mipmap/ic_launcher"
+    android:label="NEXUS AD GUARD"
+
+Do not create a second <application> tag. Keep all existing activities,
+permissions, and VPN service declarations unchanged.
