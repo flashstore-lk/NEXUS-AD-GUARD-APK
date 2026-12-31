@@ -18,6 +18,7 @@ data class NetworkUiState(
     val networkType: String = "Checking…",
     val downlinkKbps: Int? = null,
     val uplinkKbps: Int? = null,
+    val signalDbm: Int? = null,
     val latencyText: String = "Not tested",
     val testing: Boolean = false,
     val error: String? = null

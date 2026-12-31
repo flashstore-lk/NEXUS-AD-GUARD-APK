@@ -75,9 +75,13 @@ class AdGuardVpnService : VpnService() {
     }
 
     private fun saveStats(isRunning: Boolean) {
+        FilterStats.update(isRunning, blockedCount, passedCount)
+
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putBoolean("running", isRunning).putLong("blocked", blockedCount)
-            .putLong("allowed", passedCount).apply()
+            .putBoolean("running", isRunning)
+            .putLong("blocked", blockedCount)
+            .putLong("allowed", passedCount)
+            .apply()
     }
 
     private fun startFiltering() {

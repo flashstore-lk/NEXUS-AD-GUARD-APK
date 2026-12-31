@@ -152,7 +152,7 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
                                 StatCard("LINK UP", state.uplinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
                                     "Mbps estimate", Icons.Default.ArrowUpward, Blue, Modifier.weight(1f))
                             }
-                            IspCard()
+                            DnsProviderCard()
                             SignalCard(state.signalDbm)
                             LatencyCard(state.latencyText, state.testing, state.error, { vm.runLatencyTest() }, { vm.refresh() })
                         }
