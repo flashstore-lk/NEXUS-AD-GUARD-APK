@@ -13,6 +13,7 @@ import com.nexus.adguard.engine.DomainFilter
 import com.nexus.adguard.engine.DnsWire
 import com.nexus.adguard.engine.UdpDnsPacket
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -21,22 +22,13 @@ import kotlin.concurrent.thread
 
 class AdGuardVpnService : VpnService() {
 
-    @Volatile
-    private var tunnel: ParcelFileDescriptor? = null
-
+    @Volatile private var tunnel: ParcelFileDescriptor? = null
     private val running = AtomicBoolean(false)
 
-    @Volatile
-    private var worker: Thread? = null
-
-    @Volatile
-    private var blockedCount = 0L
-
-    @Volatile
-    private var passedCount = 0L
-
-    @Volatile
-    private var lastStatsSave = 0L
+    @Volatile private var worker: Thread? = null
+    @Volatile private var blockedCount = 0L
+    @Volatile private var passedCount = 0L
+    @Volatile private var lastStatsSave = 0L
 
     private data class RuleSnapshot(
         val blocked: DomainFilter,
@@ -49,15 +41,9 @@ class AdGuardVpnService : VpnService() {
         DomainFilter(emptySet())
     )
 
-    private data class DnsUpstream(
-        val address: String,
-        val timeoutMs: Int
-    )
-
     private val upstreams = listOf(
-        DnsUpstream("1.1.1.1", 1800),
-        DnsUpstream("1.0.0.1", 1800),
-        DnsUpstream("8.8.8.8", 1800)
+        "1.1.1.1",
+        "1.0.0.1"
     )
 
     @Synchronized
@@ -76,22 +62,13 @@ class AdGuardVpnService : VpnService() {
             RulesStore.remoteBlocked(this)
         }
 
-        val customRules = try {
-            RulesStore.customBlocked(this)
-        } catch (_: Exception) {
-            emptySet()
-        }
-
-        val whitelist = try {
-            RulesStore.whitelist(this)
-        } catch (_: Exception) {
-            emptySet()
-        }
-
-        val blocked = baseRules + remoteRules + customRules
+        val customRules = RulesStore.customBlocked(this)
+        val whitelist = RulesStore.whitelist(this)
 
         ruleSnapshot = RuleSnapshot(
-            blocked = DomainFilter.fromLines(blocked),
+            blocked = DomainFilter.fromLines(
+                baseRules + remoteRules + customRules
+            ),
             allowed = DomainFilter.fromLines(whitelist)
         )
     }
@@ -101,33 +78,19 @@ class AdGuardVpnService : VpnService() {
         flags: Int,
         startId: Int
     ): Int {
-
         when (intent?.action) {
-
-            ACTION_STOP -> {
-                stopFiltering()
-            }
-
-            ACTION_START -> {
-                startFiltering()
-            }
-
+            ACTION_START -> startFiltering()
+            ACTION_STOP -> stopFiltering()
             ACTION_RELOAD_RULES -> {
                 if (running.get()) {
-                    thread(
-                        name = "NexusRulesReload",
-                        isDaemon = true
-                    ) {
-                        if (running.get()) {
-                            reloadRules()
-                        }
+                    thread(name = "NexusRulesReload", isDaemon = true) {
+                        if (running.get()) reloadRules()
                     }
                 } else {
                     stopSelf(startId)
                 }
             }
         }
-
         return START_NOT_STICKY
     }
 
@@ -140,17 +103,14 @@ class AdGuardVpnService : VpnService() {
 
         val now = System.currentTimeMillis()
 
-        // Avoid writing SharedPreferences for every DNS packet.
         if (isRunning && now - lastStatsSave < 10000L) {
             return
         }
 
         lastStatsSave = now
 
-        getSharedPreferences(
-            PREFS,
-            MODE_PRIVATE
-        ).edit()
+        getSharedPreferences(PREFS, MODE_PRIVATE)
+            .edit()
             .putBoolean("running", isRunning)
             .putLong("blocked", blockedCount)
             .putLong("allowed", passedCount)
@@ -160,11 +120,7 @@ class AdGuardVpnService : VpnService() {
     private fun startFiltering() {
         if (!running.compareAndSet(false, true)) return
 
-        val saved = getSharedPreferences(
-            PREFS,
-            MODE_PRIVATE
-        )
-
+        val saved = getSharedPreferences(PREFS, MODE_PRIVATE)
         blockedCount = saved.getLong("blocked", 0L)
         passedCount = saved.getLong("allowed", 0L)
 
@@ -177,17 +133,12 @@ class AdGuardVpnService : VpnService() {
             val established = Builder()
                 .setSession("NEXUS AD GUARD")
                 .setMtu(1500)
-
-                // IPv4 local DNS
                 .addAddress("10.111.0.1", 32)
                 .addDnsServer("10.111.0.2")
                 .addRoute("10.111.0.2", 32)
-
-                // IPv6 local DNS
                 .addAddress("fd42:1111:2222::1", 128)
                 .addDnsServer("fd42:1111:2222::2")
                 .addRoute("fd42:1111:2222::2", 128)
-
                 .establish()
 
             if (established == null) {
@@ -211,7 +162,6 @@ class AdGuardVpnService : VpnService() {
         } catch (_: Exception) {
             running.set(false)
             saveStats(false)
-
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -219,6 +169,7 @@ class AdGuardVpnService : VpnService() {
 
     private fun packetLoop(fd: ParcelFileDescriptor) {
         val input = FileInputStream(fd.fileDescriptor)
+        val output = FileOutputStream(fd.fileDescriptor)
         val buffer = ByteArray(32767)
 
         try {
@@ -227,50 +178,39 @@ class AdGuardVpnService : VpnService() {
             while (running.get()) {
                 try {
                     val count = input.read(buffer)
-
                     if (count <= 0) continue
 
-                    val parsed = UdpDnsPacket.parse(
-                        buffer,
-                        count
-                    ) ?: continue
+                    val parsed = UdpDnsPacket.parse(buffer, count)
+                        ?: continue
 
-                    val query = DnsWire.readQuery(
-                        parsed.dns
-                    ) ?: continue
+                    val query = DnsWire.readQuery(parsed.dns)
+                        ?: continue
 
-                    val currentRules = ruleSnapshot
+                    val rules = ruleSnapshot
 
                     val shouldBlock =
-                        currentRules.blocked.isBlocked(query.name) &&
-                        !currentRules.allowed.isBlocked(query.name)
+                        rules.blocked.isBlocked(query.name) &&
+                        !rules.allowed.isBlocked(query.name)
 
-                    val response: ByteArray
-
-                    if (shouldBlock) {
+                    val response = if (shouldBlock) {
                         blockedCount++
 
-                        // Keep the existing blocked-domain log.
                         try {
                             RulesStore.recordBlocked(
                                 this,
                                 query.name
                             )
                         } catch (_: Exception) {
-                            // Do not stop DNS processing if logging fails.
+                            // Logging must not interrupt DNS processing.
                         }
 
-                        response = DnsWire.nxdomain(parsed.dns)
-
+                        DnsWire.nxdomain(parsed.dns)
                     } else {
                         val forwarded = forwardDns(parsed.dns)
 
-                        if (forwarded == null) {
-                            continue
-                        }
-
                         passedCount++
-                        response = forwarded
+
+                        forwarded ?: DnsWire.servfail(parsed.dns)
                     }
 
                     saveStats(true)
@@ -280,9 +220,7 @@ class AdGuardVpnService : VpnService() {
                         response
                     )
 
-                    fd.fileDescriptor.let {
-                        java.io.FileOutputStream(it).write(reply)
-                    }
+                    output.write(reply)
 
                 } catch (_: InterruptedException) {
                     break
@@ -290,24 +228,14 @@ class AdGuardVpnService : VpnService() {
                     if (!running.get()) break
                 }
             }
-
         } finally {
-            try {
-                input.close()
-            } catch (_: Exception) {
-                // Ignore close errors.
-            }
+            try { input.close() } catch (_: Exception) {}
+            try { output.close() } catch (_: Exception) {}
         }
     }
 
-    /**
-     * Forward DNS requests through protected UDP sockets.
-     * Multiple upstreams provide fallback when one server is slow.
-     */
     private fun forwardDns(query: ByteArray): ByteArray? {
-
-        for (upstream in upstreams) {
-
+        for (server in upstreams) {
             if (!running.get()) return null
 
             var socket: DatagramSocket? = null
@@ -315,50 +243,34 @@ class AdGuardVpnService : VpnService() {
             try {
                 socket = DatagramSocket()
 
-                if (!protect(socket)) {
-                    continue
-                }
+                if (!protect(socket)) continue
 
-                socket.soTimeout = upstream.timeoutMs
-
-                val address = InetAddress.getByName(
-                    upstream.address
-                )
+                socket.soTimeout = 1500
 
                 val request = DatagramPacket(
                     query,
                     query.size,
-                    address,
+                    InetAddress.getByName(server),
                     53
                 )
 
                 socket.send(request)
 
                 val data = ByteArray(4096)
-
-                val packet = DatagramPacket(
-                    data,
-                    data.size
-                )
+                val packet = DatagramPacket(data, data.size)
 
                 socket.receive(packet)
 
-                val response = packet.data.copyOf(
-                    packet.length
-                )
+                val response = packet.data.copyOf(packet.length)
 
                 if (DnsWire.isResponseTo(query, response)) {
                     return response
                 }
 
             } catch (_: Exception) {
-                // Try the next upstream.
+                // Try the next resolver.
             } finally {
-                try {
-                    socket?.close()
-                } catch (_: Exception) {
-                    // Ignore close errors.
-                }
+                try { socket?.close() } catch (_: Exception) {}
             }
         }
 
@@ -368,14 +280,9 @@ class AdGuardVpnService : VpnService() {
     private fun stopFiltering() {
         running.set(false)
 
-        try {
-            tunnel?.close()
-        } catch (_: Exception) {
-            // Ignore close errors.
-        }
+        try { tunnel?.close() } catch (_: Exception) {}
 
         tunnel = null
-
         worker?.interrupt()
         worker = null
 
@@ -386,14 +293,10 @@ class AdGuardVpnService : VpnService() {
     }
 
     private fun notification(message: String): Notification {
-
         val channel = "nexus_dns_filter"
 
         if (Build.VERSION.SDK_INT >= 26) {
-
-            val manager = getSystemService(
-                NotificationManager::class.java
-            )
+            val manager = getSystemService(NotificationManager::class.java)
 
             manager.createNotificationChannel(
                 NotificationChannel(
@@ -404,13 +307,12 @@ class AdGuardVpnService : VpnService() {
             )
         }
 
-        val builder =
-            if (Build.VERSION.SDK_INT >= 26) {
-                Notification.Builder(this, channel)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(this)
-            }
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, channel)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
 
         return builder
             .setContentTitle("NEXUS AD GUARD")
@@ -428,24 +330,17 @@ class AdGuardVpnService : VpnService() {
     override fun onDestroy() {
         running.set(false)
 
-        try {
-            tunnel?.close()
-        } catch (_: Exception) {
-            // Ignore close errors.
-        }
+        try { tunnel?.close() } catch (_: Exception) {}
 
         tunnel = null
-
         worker?.interrupt()
         worker = null
 
         saveStats(false)
-
         super.onDestroy()
     }
 
     companion object {
-
         const val ACTION_START =
             "com.nexus.adguard.action.START"
 
@@ -456,7 +351,6 @@ class AdGuardVpnService : VpnService() {
             "com.nexus.adguard.action.RELOAD_RULES"
 
         private const val NOTIFICATION_ID = 101
-
         private const val PREFS = "nexus_filter_stats"
     }
 }
