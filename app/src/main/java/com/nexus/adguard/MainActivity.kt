@@ -89,7 +89,10 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
         vm.refresh()
         FilterStats.load(context)
         refreshStats()
-        while (true) { delay(900); refreshStats(); vm.refresh() }
+        while (true) {
+            delay(1800)
+            refreshStats()
+        }
     }
 
     Scaffold(
@@ -105,12 +108,19 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
             )
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(insets),
-                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item { Header() }
                 when (tab) {
                     0 -> {
+                        item {
+                            ConnectionSummaryCard(
+                                network = state.networkType,
+                                protected = active,
+                                dns = "Cloudflare DNS",
+                                address = "1.1.1.1 • DNS over UDP"
+                            )
+                        }
                         item {
                             ProtectionHero(active, blocked, allowed) {
                                 if (active) {
@@ -126,169 +136,119 @@ private fun NexusApp(vm: NetworkViewModel = viewModel()) {
                             }
                         }
                         item {
-                            SectionHeading("LIVE OVERVIEW", "DNS activity counters")
-                            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                StatCard("BLOCKED", blocked.toString(), "Filtered domains", Icons.Default.Shield, Mint, Modifier.weight(1f))
-                                StatCard("ALLOWED", allowed.toString(), "Passed requests", Icons.Default.CheckCircle, Neon, Modifier.weight(1f))
+                            SectionHeading("LIVE OVERVIEW", "Processed DNS requests")
+                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                StatCard("BLOCKED", blocked.toString(), "Filtered", Icons.Default.Shield, Mint, Modifier.weight(1f))
+                                StatCard("ALLOWED", allowed.toString(), "Passed", Icons.Default.CheckCircle, Neon, Modifier.weight(1f))
                             }
                         }
-                        item {
-                            SectionHeading("YOUR CONNECTION", "Current network")
-                            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                SmallInfoCard("NETWORK", state.networkType, Icons.Default.Wifi, Modifier.weight(1f))
-                                SmallInfoCard("PROTECTION", if (active) "Running" else "Standby",
-                                    Icons.Default.Lock, Modifier.weight(1f), if (active) Mint else Gold)
-                            }
-                        }
-                        item { CoverageCard() }
+                        item { ExpandablePanel("PROTECTION DETAILS", "DNS filtering coverage", Icons.Default.Info) { CoverageCard() } }
                     }
                     1 -> item {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            SectionHeading("NETWORK MONITOR", "Connection diagnostics")
-                            WideInfoCard("CONNECTED NETWORK", state.networkType, "Active Android network", Icons.Default.Wifi)
-                            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                                StatCard("LINK DOWN", state.downlinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeading("CONNECTION", "Live network overview")
+                            ConnectionSummaryCard(state.networkType, active, "Cloudflare DNS", "1.1.1.1 • DNS over UDP")
+                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                StatCard("DOWNLOAD", state.downlinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
                                     "Mbps estimate", Icons.Default.ArrowDownward, Neon, Modifier.weight(1f))
-                                StatCard("LINK UP", state.uplinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
+                                StatCard("UPLOAD", state.uplinkKbps?.let { "%.1f".format(it / 1000.0) } ?: "—",
                                     "Mbps estimate", Icons.Default.ArrowUpward, Blue, Modifier.weight(1f))
                             }
-                            DnsProviderCard()
-                            SignalCard(state.signalDbm)
-                            LatencyCard(state.latencyText, state.testing, state.error, { vm.runLatencyTest() }, { vm.refresh() })
+                            ExpandablePanel("NETWORK DIAGNOSTICS", "Signal and speed test", Icons.Default.Tune) {
+                                SignalCard(state.signalDbm)
+                                LatencyCard(state.latencyText, state.testing, state.error, { vm.runLatencyTest() }, { vm.refresh() })
+                            }
                         }
                     }
                     2 -> item {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeading("SMART FILTERS", "What NEXUS currently checks")
-                            FilterRow("Ad & tracker blocking", "DNS domain blocklist", true)
-                            FilterRow("Known encrypted-DNS endpoints", "Blocks selected resolver hostnames only; not all DoH / DoT", true)
-                            FilterRow("DNS provider profiles", "Auto, Cloudflare or Google; saved per network", true)
-                            FilterRow("Large DNS replies", "Retries truncated UDP replies over DNS-over-TCP", true)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SectionHeading("SMART FILTERS", "Protection modules")
+                            WideInfoCard("AD & TRACKER BLOCKING", "DNS domain blocklist",
+                                "Known advertising and tracking domains", Icons.Default.Shield)
                             WideInfoCard("FILTER COUNTERS", "$blocked blocked  •  $allowed allowed",
-                                "These count processed DNS requests, not every ad or network packet.", Icons.Default.Analytics)
-                            WideInfoCard("COVERAGE LIMITS", "DNS-level protection",
-                                "Does not inspect HTTPS content. Same-domain ads, app-bundled ads and some encrypted DNS traffic may not be blocked.",
-                                Icons.Default.Info)
+                                "Processed DNS requests", Icons.Default.Analytics)
+                            ExpandablePanel("FILTER MODULES", "Resolver rules and DNS handling", Icons.Default.FilterAlt) {
+                                FilterRow("Known encrypted-DNS endpoints", "Selected resolver hostnames only; not all DoH / DoT", true)
+                                FilterRow("DNS provider profiles", "Auto, Cloudflare or Google; saved per network", true)
+                                FilterRow("Large DNS replies", "Retries truncated UDP replies over DNS-over-TCP", true)
+                            }
+                            ExpandablePanel("COVERAGE LIMITS", "What DNS filtering can and cannot block", Icons.Default.Info) {
+                                WideInfoCard("DNS-LEVEL PROTECTION", "Not HTTPS inspection",
+                                    "Same-domain ads, app-bundled ads and some encrypted DNS traffic may not be blocked.",
+                                    Icons.Default.Info)
+                            }
                         }
                     }
                     else -> item { ManagementScreen(context) }
                 }
-                item {
-                    Text("NEXUS AD GUARD  •  BUILT FOR PRIVACY", color = SoftText,
-                        fontSize = 9.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(top = 5.dp))
-                }
+                item { Spacer(Modifier.height(2.dp)) }
             }
         }
-    }
-}
-
-@Composable
-private fun Header() {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(Brush.horizontalGradient(listOf(Color(0xFF102943), Color(0x66132640))))
-            .border(1.dp, Color(0x334BD7F4), RoundedCornerShape(22.dp)).padding(13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier.size(58.dp).clip(RoundedCornerShape(18.dp))
-                .background(Brush.radialGradient(listOf(Color(0xFF17466A), Color(0xFF0A1A30))))
-                .border(1.dp, Color(0x6655DDF7), RoundedCornerShape(18.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(Modifier.size(46.dp)) {
-                drawCircle(Color(0x6655DDF7), radius = size.minDimension * 0.43f,
-                    style = Stroke(width = 1.4.dp.toPx()))
-                drawCircle(Color(0x8855DDF7), radius = size.minDimension * 0.27f,
-                    style = Stroke(width = 1.dp.toPx()))
-                drawLine(Neon, androidx.compose.ui.geometry.Offset(size.width * .12f, size.height * .5f),
-                    androidx.compose.ui.geometry.Offset(size.width * .88f, size.height * .5f), 1.dp.toPx())
-                drawLine(Neon, androidx.compose.ui.geometry.Offset(size.width * .5f, size.height * .12f),
-                    androidx.compose.ui.geometry.Offset(size.width * .5f, size.height * .88f), 1.dp.toPx())
-            }
-            Icon(Icons.Default.Bolt, "NEXUS system symbol", tint = Neon, modifier = Modifier.size(27.dp))
-        }
-        Spacer(Modifier.width(13.dp))
-        Column(Modifier.weight(1f)) {
-            Text("N E X U S", color = Neon, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Text("AD GUARD", color = White, fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 0.4.sp)
-            Text("SMART • PRIVATE • SECURE", color = SoftText, fontSize = 9.sp, letterSpacing = 1.sp)
-        }
-        Icon(Icons.Default.VerifiedUser, null, tint = Neon, modifier = Modifier.size(25.dp))
     }
 }
 
 @Composable
 private fun ProtectionHero(active: Boolean, blocked: Long, allowed: Long, onToggle: () -> Unit) {
-    val infinite = rememberInfiniteTransition(label = "heroGlow")
-    val glow = infinite.animateFloat(
-        initialValue = 0.35f, targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(tween(1500), RepeatMode.Reverse), label = "glow"
-    )
     Card(
-        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x5545C9F4), RoundedCornerShape(28.dp)),
-        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x6646CFF2), RoundedCornerShape(24.dp)),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = Glass)
     ) {
-        Box(Modifier.fillMaxWidth().background(
-            Brush.verticalGradient(listOf(Color(0xFF183B5B), Color(0xFF10243B)))
-        )) {
+        Box(
+            Modifier.fillMaxWidth().background(
+                Brush.verticalGradient(listOf(Color(0xFF173B59), Color(0xFF0D2036)))
+            )
+        ) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("REAL-TIME PROTECTION", color = SoftText, fontSize = 10.sp,
-                    letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(13.dp))
-                Box(contentAlignment = Alignment.Center) {
-                    // glow is read only while drawing, so the card is not recomposed every frame.
-                    Canvas(Modifier.size(142.dp)) {
-                        drawCircle(Color(0x224BD8F4), style = Stroke(width = 2.dp.toPx()))
-                        drawCircle(
-                            Brush.sweepGradient(listOf(Neon.copy(alpha = glow.value), Blue, Mint, Neon)),
-                            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-                    Box(
-                        Modifier.size(112.dp).clip(CircleShape)
-                            .background(Brush.radialGradient(listOf(Color(0xFF1D5275), Color(0xFF0A1B30)))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Shield, null, tint = if (active) Mint else Neon,
-                            modifier = Modifier.size(64.dp).graphicsLayer { alpha = if (active) glow.value else 0.95f })
-                    }
+                Text("REAL-TIME PROTECTION", color = SoftText, fontSize = 9.sp,
+                    letterSpacing = 1.7.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(9.dp))
+                Box(
+                    Modifier.size(104.dp).border(
+                        width = 4.dp,
+                        brush = Brush.sweepGradient(listOf(Mint, Neon, Blue, Mint)),
+                        shape = CircleShape
+                    ).padding(8.dp).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0xFF1D5275), Color(0xFF08182B)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Shield, null, tint = if (active) Mint else Neon,
+                        modifier = Modifier.size(53.dp))
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(9.dp))
                 Text(if (active) "YOU ARE PROTECTED" else "PROTECTION IS OFF",
-                    color = White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                    color = White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 Text(if (active) "Local DNS filtering is running" else "Turn on DNS filtering to begin",
-                    color = if (active) Mint else Gold, fontSize = 12.sp)
-                Spacer(Modifier.height(18.dp))
+                    color = if (active) Mint else Gold, fontSize = 11.sp)
+                Spacer(Modifier.height(13.dp))
                 Button(
                     onClick = onToggle,
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                    shape = RoundedCornerShape(17.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(15.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (active) Color(0xFF9B4057) else Blue,
                         contentColor = White
                     )
                 ) {
                     Icon(if (active) Icons.Default.PowerSettingsNew else Icons.Default.Shield, null)
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(if (active) "TURN PROTECTION OFF" else "ACTIVATE PROTECTION",
-                        fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                        fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, fontSize = 12.sp)
                 }
-                Spacer(Modifier.height(11.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(if (active) Mint else Gold))
-                    Spacer(Modifier.width(7.dp))
-                    Text(if (active) "VPN SERVICE CONNECTED" else "WAITING FOR YOUR PERMISSION",
-                        color = SoftText, fontSize = 9.sp, letterSpacing = 0.8.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (active) "VPN SERVICE CONNECTED" else "WAITING FOR PERMISSION",
+                        color = SoftText, fontSize = 8.sp, letterSpacing = 0.7.sp)
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(11.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     MiniCount("BLOCKED", blocked, Mint)
-                    Box(Modifier.width(1.dp).height(30.dp).background(Color(0x334D7798)))
+                    Box(Modifier.width(1.dp).height(26.dp).background(Color(0x334D7798)))
                     MiniCount("ALLOWED", allowed, Neon)
                 }
             }
@@ -301,6 +261,97 @@ private fun MiniCount(label: String, value: Long, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value.toString(), color = color, fontSize = 21.sp, fontWeight = FontWeight.Bold)
         Text(label, color = SoftText, fontSize = 9.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun ConnectionSummaryCard(network: String, protected: Boolean, dns: String, address: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x5547CBEF), RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Glass2)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(37.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x224BDCF5)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Wifi, null, tint = Neon, modifier = Modifier.size(21.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("YOUR CONNECTION", color = SoftText, fontSize = 8.sp, letterSpacing = 1.2.sp)
+                    Text(network, color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+                Surface(
+                    color = if (protected) Color(0x2249DDB2) else Color(0x22FFC477),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Text(if (protected) "SECURE" else "STANDBY",
+                        color = if (protected) Mint else Gold,
+                        fontSize = 8.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            HorizontalDivider(color = Color(0x2249B9D7))
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Dns, null, tint = Neon, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(dns, color = White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(address, color = SoftText, fontSize = 9.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandablePanel(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0x223FC3E8), RoundedCornerShape(17.dp)),
+        shape = RoundedCornerShape(17.dp),
+        colors = CardDefaults.cardColors(containerColor = Glass)
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Surface(
+                onClick = { expanded = !expanded },
+                color = Color.Transparent,
+                shape = RoundedCornerShape(17.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(icon, null, tint = Neon, modifier = Modifier.size(19.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            letterSpacing = .5.sp)
+                        Text(subtitle, color = SoftText, fontSize = 9.sp)
+                    }
+                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Collapse" else "Expand", tint = Neon)
+                }
+            }
+            if (expanded) {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    content = content
+                )
+            }
+        }
     }
 }
 
@@ -319,14 +370,14 @@ private fun StatCard(title: String, value: String, detail: String,
         modifier = modifier.border(1.dp, Color(0x223C9BC0), RoundedCornerShape(20.dp)),
         shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Glass)
     ) {
-        Column(Modifier.fillMaxWidth().padding(15.dp)) {
+        Column(Modifier.fillMaxWidth().padding(11.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(7.dp))
                 Text(title, color = SoftText, fontSize = 9.sp, letterSpacing = 1.sp, maxLines = 1)
             }
             Spacer(Modifier.height(8.dp))
-            Text(value, color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text(value, color = White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             Text(detail, color = SoftText, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -502,63 +553,69 @@ private fun ManagementScreen(context: android.content.Context) {
         else updateMessage = "Blocklist is up to date (24-hour check)"
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        SectionHeading("SMART RULES", "Whitelist & custom blocklist")
-        WideInfoCard("WHITELIST", "Always allow selected domains",
-            "Whitelist rules override built-in, downloaded and custom block rules.", Icons.Default.VerifiedUser)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = whiteInput, onValueChange = { whiteInput = it },
-                modifier = Modifier.weight(1f), singleLine = true, label = { Text("example.com") })
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                RulesStore.addWhitelist(context, whiteInput)
-                whiteInput = ""; reload()
-            }, enabled = whiteInput.isNotBlank()) { Text("ADD") }
-        }
-        whitelist.forEach { domain ->
-            RuleLine(domain) { RulesStore.removeWhitelist(context, domain); reload() }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeading("SMART RULES", "Manage allow and block domains")
 
-        Divider(color = SoftText.copy(alpha = .25f))
-        WideInfoCard("CUSTOM BLOCKLIST", "Block your own domains",
-            "Domains and their subdomains will be blocked while protection is running.", Icons.Default.Block)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = blockInput, onValueChange = { blockInput = it },
-                modifier = Modifier.weight(1f), singleLine = true, label = { Text("ads.example.com") })
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                RulesStore.addCustomBlocked(context, blockInput)
-                blockInput = ""; reload()
-            }, enabled = blockInput.isNotBlank()) { Text("ADD") }
-        }
-        custom.forEach { domain ->
-            RuleLine(domain) { RulesStore.removeCustomBlocked(context, domain); reload() }
-        }
-
-        Divider(color = SoftText.copy(alpha = .25f))
-        SectionHeading("AUTO UPDATE", "Community DNS blocklist")
-        WideInfoCard("REMOTE LIST", "StevenBlack hosts",
-            "Checks for updates when this screen opens, at most once every 24 hours. Manual update is also available.", Icons.Default.CloudSync)
-        Text(updateMessage, color = SoftText, fontSize = 12.sp)
-        Button(onClick = { updateList() }, enabled = !updating, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.Sync, null); Spacer(Modifier.width(8.dp))
-            Text(if (updating) "UPDATING…" else "UPDATE BLOCKLIST NOW")
-        }
-
-        Divider(color = SoftText.copy(alpha = .25f))
-        SectionHeading("BLOCKED DOMAINS", "Latest 200 blocked DNS requests")
-        if (logs.isEmpty()) Text("No blocked domains recorded yet.", color = SoftText)
-        logs.take(30).forEach { entry ->
-            val domain = entry.substringAfter('|', entry)
-            val time = entry.substringBefore('|').toLongOrNull()
-            val stamp = time?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "Recorded"
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Glass).padding(12.dp)) {
-                Text(domain, color = White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text(stamp, color = SoftText, fontSize = 10.sp)
+        ExpandablePanel("WHITELIST", "${whitelist.size} allowed domains", Icons.Default.VerifiedUser) {
+            Text("Whitelist rules override built-in, downloaded and custom block rules.",
+                color = SoftText, fontSize = 10.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = whiteInput, onValueChange = { whiteInput = it },
+                    modifier = Modifier.weight(1f), singleLine = true, label = { Text("example.com") })
+                Spacer(Modifier.width(7.dp))
+                Button(onClick = {
+                    RulesStore.addWhitelist(context, whiteInput.trim())
+                    whiteInput = ""; reload()
+                }, enabled = whiteInput.isNotBlank()) { Text("ADD") }
+            }
+            whitelist.forEach { domain ->
+                RuleLine(domain) { RulesStore.removeWhitelist(context, domain); reload() }
             }
         }
-        OutlinedButton(onClick = { RulesStore.clearLogs(context); reload() },
-            modifier = Modifier.fillMaxWidth()) { Text("CLEAR BLOCK LOG") }
+
+        ExpandablePanel("CUSTOM BLOCKLIST", "${custom.size} custom domains", Icons.Default.Block) {
+            Text("Domains and their subdomains are blocked while protection is running.",
+                color = SoftText, fontSize = 10.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(value = blockInput, onValueChange = { blockInput = it },
+                    modifier = Modifier.weight(1f), singleLine = true, label = { Text("ads.example.com") })
+                Spacer(Modifier.width(7.dp))
+                Button(onClick = {
+                    RulesStore.addCustomBlocked(context, blockInput.trim())
+                    blockInput = ""; reload()
+                }, enabled = blockInput.isNotBlank()) { Text("ADD") }
+            }
+            custom.forEach { domain ->
+                RuleLine(domain) { RulesStore.removeCustomBlocked(context, domain); reload() }
+            }
+        }
+
+        ExpandablePanel("AUTO UPDATE", "Community DNS blocklist", Icons.Default.CloudSync) {
+            WideInfoCard("REMOTE LIST", "StevenBlack hosts",
+                "Checks when this screen opens, at most once every 24 hours. Manual update is available.",
+                Icons.Default.CloudSync)
+            Text(updateMessage, color = SoftText, fontSize = 11.sp)
+            Button(onClick = { updateList() }, enabled = !updating, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Sync, null); Spacer(Modifier.width(8.dp))
+                Text(if (updating) "UPDATING…" else "UPDATE BLOCKLIST NOW")
+            }
+        }
+
+        ExpandablePanel("BLOCKED DOMAINS", "Latest ${logs.size.coerceAtMost(200)} blocked DNS requests", Icons.Default.History) {
+            if (logs.isEmpty()) Text("No blocked domains recorded yet.", color = SoftText)
+            logs.take(30).forEach { entry ->
+                val domain = entry.substringAfter('|', entry)
+                val time = entry.substringBefore('|').toLongOrNull()
+                val stamp = time?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "Recorded"
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(Glass2).padding(10.dp)) {
+                    Text(domain, color = White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                    Text(stamp, color = SoftText, fontSize = 9.sp)
+                }
+            }
+            OutlinedButton(onClick = { RulesStore.clearLogs(context); reload() },
+                modifier = Modifier.fillMaxWidth()) { Text("CLEAR BLOCK LOG") }
+        }
     }
 }
 
