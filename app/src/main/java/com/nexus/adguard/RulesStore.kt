@@ -9,7 +9,10 @@ import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-enum class HaGeZiProfile(val title: String, val url: String) {
+enum class HaGeZiProfile(
+    val title: String,
+    val url: String
+) {
     LIGHT(
         "LIGHT",
         "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/light-onlydomains.txt"
@@ -25,6 +28,7 @@ enum class HaGeZiProfile(val title: String, val url: String) {
 }
 
 object RulesStore {
+
     private const val PREFS = "nexus_filter_rules"
     private const val KEY_WHITE = "whitelist"
     private const val KEY_CUSTOM = "custom_blocklist"
@@ -33,9 +37,13 @@ object RulesStore {
 
     private const val KEY_HAGEZI_PROFILE = "hagezi_profile"
     private const val KEY_HAGEZI_UPDATE = "hagezi_last_update"
-    private const val HAGEZI_FILE = "hagezi-domains.txt"
 
+    private const val HAGEZI_FILE = "hagezi-domains.txt"
     private const val DAY_MS = 24L * 60L * 60L * 1000L
+
+    private val domainRegex = Regex(
+        "(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}"
+    )
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -43,11 +51,29 @@ object RulesStore {
     private fun hageziFile(context: Context) =
         File(context.filesDir, HAGEZI_FILE)
 
+    private fun clean(value: String): String? {
+        val domain = value.trim()
+            .lowercase()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .trimEnd('.')
+
+        if (domain.length !in 1..253) return null
+        if (!domain.matches(domainRegex)) return null
+
+        return domain
+    }
+
     fun whitelist(context: Context): Set<String> =
-        prefs(context).getStringSet(KEY_WHITE, emptySet())?.toSet() ?: emptySet()
+        prefs(context)
+            .getStringSet(KEY_WHITE, emptySet())
+            ?.toSet() ?: emptySet()
 
     fun customBlocked(context: Context): Set<String> =
-        prefs(context).getStringSet(KEY_CUSTOM, emptySet())?.toSet() ?: emptySet()
+        prefs(context)
+            .getStringSet(KEY_CUSTOM, emptySet())
+            ?.toSet() ?: emptySet()
 
     fun addWhitelist(context: Context, domain: String) =
         add(context, KEY_WHITE, domain)
@@ -61,43 +87,45 @@ object RulesStore {
     fun removeCustomBlocked(context: Context, domain: String) =
         remove(context, KEY_CUSTOM, domain)
 
-    private fun clean(value: String): String? {
-        val d = value.trim()
-            .lowercase()
-            .removePrefix("https://")
-            .removePrefix("http://")
-            .substringBefore('/')
-            .trimEnd('.')
-
-        return d.takeIf {
-            it.length in 1..253 &&
-                it.contains('.') &&
-                d.none { c -> c.isWhitespace() || c == ':' || c == '*' }
-        }
-    }
-
-    private fun add(context: Context, key: String, raw: String) {
+    private fun add(
+        context: Context,
+        key: String,
+        raw: String
+    ) {
         val domain = clean(raw) ?: return
+
         val values = prefs(context)
             .getStringSet(key, emptySet())
             ?.toMutableSet() ?: mutableSetOf()
 
         values.add(domain)
-        prefs(context).edit().putStringSet(key, values).apply()
+
+        prefs(context).edit()
+            .putStringSet(key, values)
+            .apply()
     }
 
-    private fun remove(context: Context, key: String, raw: String) {
+    private fun remove(
+        context: Context,
+        key: String,
+        raw: String
+    ) {
         val domain = clean(raw) ?: return
+
         val values = prefs(context)
             .getStringSet(key, emptySet())
             ?.toMutableSet() ?: mutableSetOf()
 
         values.remove(domain)
-        prefs(context).edit().putStringSet(key, values).apply()
+
+        prefs(context).edit()
+            .putStringSet(key, values)
+            .apply()
     }
 
     fun recordBlocked(context: Context, domain: String) {
         val p = prefs(context)
+
         val arr = try {
             JSONArray(p.getString(KEY_LOGS, "[]"))
         } catch (_: Exception) {
@@ -107,11 +135,14 @@ object RulesStore {
         arr.put("${System.currentTimeMillis()}|$domain")
 
         val trimmed = JSONArray()
+
         for (i in maxOf(0, arr.length() - 200) until arr.length()) {
             trimmed.put(arr.getString(i))
         }
 
-        p.edit().putString(KEY_LOGS, trimmed.toString()).apply()
+        p.edit()
+            .putString(KEY_LOGS, trimmed.toString())
+            .apply()
     }
 
     fun logs(context: Context): List<String> {
@@ -133,12 +164,19 @@ object RulesStore {
     }
 
     fun clearLogs(context: Context) {
-        prefs(context).edit().putString(KEY_LOGS, "[]").apply()
+        prefs(context).edit()
+            .putString(KEY_LOGS, "[]")
+            .apply()
     }
 
-    fun selectedHaGeZiProfile(context: Context): HaGeZiProfile {
-        val saved = prefs(context).getString(KEY_HAGEZI_PROFILE, "LIGHT")
-        return HaGeZiProfile.entries.firstOrNull { it.name == saved }
+    fun selectedHaGeZiProfile(
+        context: Context
+    ): HaGeZiProfile {
+        val saved = prefs(context)
+            .getString(KEY_HAGEZI_PROFILE, "LIGHT")
+
+        return HaGeZiProfile.entries
+            .firstOrNull { it.name == saved }
             ?: HaGeZiProfile.LIGHT
     }
 
@@ -147,67 +185,64 @@ object RulesStore {
 
     fun shouldUpdateHaGeZi(context: Context): Boolean {
         val file = hageziFile(context)
-        val last = haGeZiLastUpdate(context)
 
         return !file.exists() ||
             file.length() <= 0L ||
-            System.currentTimeMillis() - last > DAY_MS
+            System.currentTimeMillis() -
+                haGeZiLastUpdate(context) > DAY_MS
     }
 
-    /**
-     * Downloads a HaGeZi plain-domain list.
-     * Must be called from a background thread.
-     *
-     * The active file is replaced only after the downloaded list
-     * has been completely read and validated.
-     */
     fun updateHaGeZi(
         context: Context,
         profile: HaGeZiProfile
     ): Result<Int> = runCatching {
 
-        val connection = (URL(profile.url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 30000
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", "NEXUS-AD-GUARD/3.3.1")
-            setRequestProperty("Accept", "text/plain")
-        }
+        val connection =
+            URL(profile.url).openConnection() as HttpURLConnection
+
+        connection.connectTimeout = 15000
+        connection.readTimeout = 30000
+        connection.requestMethod = "GET"
+        connection.setRequestProperty(
+            "User-Agent",
+            "NEXUS-AD-GUARD/3.3.1"
+        )
 
         val domains = try {
-            require(connection.responseCode == HttpURLConnection.HTTP_OK) {
+            require(
+                connection.responseCode ==
+                    HttpURLConnection.HTTP_OK
+            ) {
                 "Server returned HTTP ${connection.responseCode}"
             }
 
             connection.inputStream.bufferedReader().useLines { lines ->
                 lines.mapNotNull { line ->
-                    val value = line.substringBefore('#').trim().lowercase()
+                    val value = line
+                        .substringBefore('#')
+                        .trim()
+                        .lowercase()
+
                     val domain = clean(value) ?: return@mapNotNull null
 
-                    val valid = domain.matches(
-                        Regex(
-                            "(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\\\.)+[a-z]{2,63}"
-                        )
-                    )
-
-                    if (valid && domain != "localhost" && domain != "local") {
-                        domain
-                    } else {
-                        null
-                    }
+                    if (domain != "localhost" &&
+                        domain != "local"
+                    ) domain else null
                 }.toHashSet()
             }
         } finally {
             connection.disconnect()
         }
 
-        // Reject empty, incomplete, or error-page downloads.
         require(domains.size >= 10000) {
             "Downloaded list failed validation (${domains.size} domains)"
         }
 
         val target = hageziFile(context)
-        val temp = File(context.filesDir, "$HAGEZI_FILE.tmp")
+        val temp = File(
+            context.filesDir,
+            "$HAGEZI_FILE.tmp"
+        )
 
         try {
             temp.bufferedWriter().use { writer ->
@@ -218,20 +253,30 @@ object RulesStore {
             }
 
             require(temp.exists() && temp.length() > 0L) {
-                "Temporary list file is empty"
+                "Temporary list is empty"
             }
 
-            // Atomic replacement preserves the previous list if download fails.
-            Files.move(
-                temp.toPath(),
-                target.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE
-            )
+            try {
+                Files.move(
+                    temp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: Exception) {
+                Files.move(
+                    temp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
 
             prefs(context).edit()
                 .putString(KEY_HAGEZI_PROFILE, profile.name)
-                .putLong(KEY_HAGEZI_UPDATE, System.currentTimeMillis())
+                .putLong(
+                    KEY_HAGEZI_UPDATE,
+                    System.currentTimeMillis()
+                )
                 .apply()
 
             domains.size
@@ -240,11 +285,6 @@ object RulesStore {
         }
     }
 
-    /**
-     * The VPN service uses this list.
-     * HaGeZi is preferred when downloaded; otherwise use the
-     * existing StevenBlack list as a fallback.
-     */
     fun activeRemoteBlocked(context: Context): Set<String> {
         val file = hageziFile(context)
 
@@ -261,53 +301,77 @@ object RulesStore {
         return remoteBlocked(context)
     }
 
-    /** Existing StevenBlack updater retained as fallback. */
-    fun updateBlocklist(context: Context): Result<Int> = runCatching {
-        val url = URL("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts")
+    fun updateBlocklist(context: Context): Result<Int> =
+        runCatching {
+            val url = URL(
+                "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+            )
 
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12000
-            readTimeout = 20000
-            requestMethod = "GET"
-            setRequestProperty("User-Agent", "NEXUS-AD-GUARD")
-        }
+            val connection =
+                url.openConnection() as HttpURLConnection
 
-        try {
-            val domains = connection.inputStream.bufferedReader().useLines { lines ->
-                lines.mapNotNull { line ->
-                    val parts = line.substringBefore('#')
-                        .trim()
-                        .split(Regex("\\\\s+"))
+            connection.connectTimeout = 12000
+            connection.readTimeout = 20000
+            connection.requestMethod = "GET"
+            connection.setRequestProperty(
+                "User-Agent",
+                "NEXUS-AD-GUARD/3.3.1"
+            )
 
-                    if (
-                        parts.size >= 2 &&
-                        (parts[0] == "0.0.0.0" ||
-                            parts[0] == "127.0.0.1" ||
-                            parts[0] == "::")
-                    ) {
-                        clean(parts[1])
-                    } else {
-                        null
-                    }
-                }.filter {
-                    it != null && it != "localhost" && it != "local"
-                }.toSet()
+            try {
+                require(
+                    connection.responseCode ==
+                        HttpURLConnection.HTTP_OK
+                ) {
+                    "Server returned HTTP ${connection.responseCode}"
+                }
+
+                val domains =
+                    connection.inputStream.bufferedReader()
+                        .useLines { lines ->
+                            lines.mapNotNull { line ->
+                                val parts = line
+                                    .substringBefore('#')
+                                    .trim()
+                                    .split(Regex("\\s+"))
+
+                                if (
+                                    parts.size >= 2 &&
+                                    (
+                                        parts[0] == "0.0.0.0" ||
+                                        parts[0] == "127.0.0.1" ||
+                                        parts[0] == "::"
+                                    )
+                                ) {
+                                    clean(parts[1])
+                                } else {
+                                    null
+                                }
+                            }.filterNotNull()
+                                .filter {
+                                    it != "localhost" &&
+                                        it != "local"
+                                }
+                                .toSet()
+                        }
+
+                require(domains.size >= 1000) {
+                    "Downloaded list failed validation"
+                }
+
+                prefs(context).edit()
+                    .putStringSet("remote_blocklist", domains)
+                    .putLong(
+                        KEY_UPDATE,
+                        System.currentTimeMillis()
+                    )
+                    .apply()
+
+                domains.size
+            } finally {
+                connection.disconnect()
             }
-
-            require(domains.isNotEmpty()) {
-                "Downloaded list was empty"
-            }
-
-            prefs(context).edit()
-                .putStringSet("remote_blocklist", domains)
-                .putLong(KEY_UPDATE, System.currentTimeMillis())
-                .apply()
-
-            domains.size
-        } finally {
-            connection.disconnect()
         }
-    }
 
     fun remoteBlocked(context: Context): Set<String> =
         prefs(context)
